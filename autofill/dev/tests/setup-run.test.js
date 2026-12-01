@@ -627,6 +627,49 @@ test('runner: keeps the background script awake during a run, and stops afterwar
   assert.equal(pings, during, 'no more pings after the run');
 });
 
+test('runner: Account details is checked again after a reload, and filled and saved again if Strip path information didn\'t stick', async () => {
+  let fills = 0, checks = 0;
+  const {context, start} = runner((index, m) => {
+    if (m.action === 'tcaSetupFill') { if (index !== 5) return {status: 'skipped', message: 'Skipped.'}; fills++; return {status: 'saving', page: 'account'}; }
+    if (m.action === 'tcaSetupVerify') {
+      checks++;   // 1st try: looks saved, but not after the reload; 2nd try: saved both times
+      return checks === 2 ? {status: 'unconfirmed', message: 'Saved, but the page doesn\'t show every value afterwards: check it.', page: 'account'} : {status: 'saved', message: 'Saved and checked.', page: 'account'};
+    }
+    return {ok: true};
+  });
+  await start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: true});
+  for (let i = 0; i < 300 && !context.notified; i++) await tick(10);
+  assert.equal(fills, 2, 'filled and saved a second time');
+  assert.equal(checks, 4, 'each save checked, then checked again after a reload');
+  assert.equal(context.reloaded.filter(id => id === 105).length, 2);
+  assert.match(context.notified.message, /1 saved/);
+});
+
+test('runner: Account details gives up after 3 tries and says so; other pages aren\'t reloaded or retried', async () => {
+  let fills = 0;
+  const {context, start} = runner((index, m) => {
+    if (m.action === 'tcaSetupFill') { if (index === 5) fills++; return {status: 'saving', page: index === 5 ? 'account' : `p${index}`}; }
+    if (m.action === 'tcaSetupVerify') return index === 5 ? {status: 'unconfirmed', message: 'Saved, but the page doesn\'t show every value afterwards: check it.'} : {status: 'unconfirmed', message: 'Unconfirmed.'};
+    return {ok: true};
+  });
+  await start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: true});
+  for (let i = 0; i < 300 && !context.notified; i++) await tick(10);
+  assert.equal(fills, 3);
+  assert.match(context.notified.message, /Account details: Saved, but the page doesn't show every value afterwards: check it\. \(tried 3 times\)/);
+  assert.deepEqual(context.reloaded.filter(id => id !== 104), [], 'only Tracking tag settings is reloaded (before filling), as before');
+});
+
+test('runner: the tab group is named after the Signed Product, or "<MID> setup" without one', async () => {
+  for (const [group, title] of [['Fictional Retailer UK - Access', 'Fictional Retailer UK - Access'], ['', '123456 setup'], [undefined, '123456 setup']]) {
+    const {context, start} = runner(() => ({status: 'skipped', message: 'Skipped.'}));
+    const titles = [];
+    context.chrome.tabGroups.update = async (id, o) => { titles.push(o.title); };
+    await start({action: 'tcaSetupRun', mid: '123456', values: VALUES, save: false, group});
+    for (let i = 0; i < 300 && !context.notified; i++) await tick(10);
+    assert.deepEqual(titles, [title]);
+  }
+});
+
 test('runner: gives up on pre-join after 5 attempts and says so', async () => {
   const {context, start} = runner((index, m) => {
     if (m.action === 'tcaSetupFill') return index === 9 ? {status: 'saving', page: 'prejoin'} : {status: 'skipped', message: 'Skipped.'};
@@ -673,7 +716,7 @@ test('form: 🚀 reads everything from the record and only asks about saving (Mo
   assert.deepEqual([...ui.querySelectorAll('.ask .row button')].map(b => b.textContent), ['Just open the tabs', 'Cancel', 'Fill only', 'Run and save']);
   assert.equal(ui.querySelector('.session-text').textContent, 'Signed in to Awin ✓');
   assert.equal(ui.querySelector('.run').disabled, false);
-  assert.deepEqual(plain(window.TCASetupForm.readRecord()), {missing: [], core: false, note: '', values: {
+  assert.deepEqual(plain(window.TCASetupForm.readRecord()), {missing: [], core: false, note: '', signedProduct: 'Fictional Retailer UK - Access', values: {
     websiteUrl: 'https://shop.example.com/', landingPage: 'https://shop.example.com/', platformOffer: 'Access',
     transactionType: 'Sale', commissionType: 'Percentage', publisherCommission: '5',
     approval: 'Manual Approval', validationDays: '30', assignedTc: 'Alex Mock-Person'}});
@@ -734,14 +777,30 @@ test('form: for Advanced, Fill only fills SingleView Setup without saving it', a
   assert.ok(!sv(window, 'SingleView Setup Type'), 'nothing saved');
 });
 
-test('form: for Access, SingleView Setup is left alone', async () => {
+test('form: for Access, Run and save sets SingleView Setup Type to "SV not activated" and leaves the status alone', async () => {
   const window = await record(fakeChrome());
   await window.TCASetupForm.open();
   const ui = formRoot(window);
   ui.querySelector('.run').click();
-  await tick(300);
-  assert.equal(ui.querySelector('.sv').textContent, '');
-  assert.ok(!sv(window, 'SingleView Setup Type'));
+  assert.equal(await singleViewNote(ui), '✓ SingleView Setup saved on the record (SV not activated).');
+  assert.equal(sv(window, 'SingleView Setup Type'), 'SV not activated');
+  assert.ok(!sv(window, 'SingleView Integration Status'), 'Integration Status left alone');
+});
+
+test('form: the run names its tab group after the record\'s Signed Product (none when it\'s empty), and a retry keeps it', async () => {
+  const chrome = fakeChrome();
+  const window = await record(chrome);
+  await window.TCASetupForm.open();
+  formRoot(window).querySelector('.fill-only').click();
+  await tick(30);
+  assert.equal(chrome.messages.find(m => m.action === 'tcaSetupRun').group, 'Fictional Retailer UK - Access');
+
+  const empty = fakeChrome();
+  const w2 = await record(empty, 'no-product');
+  await w2.TCASetupForm.open();
+  formRoot(w2).querySelector('.fill-only').click();
+  await tick(30);
+  assert.equal(empty.messages.find(m => m.action === 'tcaSetupRun').group, '');
 });
 
 test('form: a non-Percentage commission is left for the TC; a missing amount is flagged', async () => {
@@ -890,7 +949,9 @@ async function chatterRun({save = true, scenario = 'success', updates, done = {s
   chrome.listener({action: 'tcaSetupProgress', done: true, ...done});
   await tick(30);
   // Implementation Status is marked first (a few hundred ms on the mock), then the summary is posted.
-  const settled = () => /^[✓⚠]|come back/.test(ui.querySelector('.chatter').textContent) || (!ui.querySelector('.chatter').textContent && !ui.querySelector('.status').textContent);
+  // SingleView Setup is set on the record first (Access too), and the end of the run waits for it.
+  const svBusy = () => /setting it/.test(ui.querySelector('.sv').textContent);
+  const settled = () => !svBusy() && (/^[✓⚠]|come back/.test(ui.querySelector('.chatter').textContent) || (!ui.querySelector('.chatter').textContent && !ui.querySelector('.status').textContent));
   for (let i = 0; i < 300 && !settled(); i++) await tick(20);
   return {chrome, window, ui, posts: () => chrome.messages.filter(m => m.action === 'tcaSetupChatter')};
 }
@@ -909,6 +970,7 @@ test('form: after Run and save, a summary of what was done is posted to the reco
     'Pages: 3 saved, 1 skipped, 1 needs a look, 5 not started.',
     'Needs a look: Plugin store (The Add Plugin button wasn\'t found).',
     'Not started: Account details, Fee manager, Mobile tracking, Advertiser settings, Pre-join publishers.',
+    'SingleView Setup: SV not activated.',
     'Implementation Status: Consultation (was Not Started).',
     ''
   ]);
@@ -1157,13 +1219,13 @@ test('form: a site that isn\'t Shopify is never asked for meta.json; a Shopify s
   window.close();
 });
 
-test('form: Just open the tabs is Moonfill\'s old behaviour', async () => {
+test('form: Just open the tabs is Moonfill\'s old behaviour, with the group named after the Signed Product', async () => {
   const chrome = fakeChrome();
   const window = await record(chrome);
   await window.TCASetupForm.open();
   formRoot(window).querySelector('.tabs-only').click();
   await tick();
-  assert.deepEqual(plain(chrome.messages.at(-1)), {action: 'openSetupTabs', mid: '123456'});
+  assert.deepEqual(plain(chrome.messages.at(-1)), {action: 'openSetupTabs', mid: '123456', group: 'Fictional Retailer UK - Access'});
 });
 
 // ---------- Advertiser settings (page 9) and commission rules ----------

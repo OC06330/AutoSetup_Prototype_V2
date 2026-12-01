@@ -65,13 +65,19 @@ globalThis.TCA_CONFIG = {
     validationPeriod: 'Auto validation period'
   },
 
-  // For these Platform Offers, the 🚀 setup also sets the record's "SingleView Setup" checklist when it
-  // starts (setup/form.js). The Technical Checklist fill leaves it alone.
+  // The 🚀 setup also sets the record's "SingleView Setup" checklist when it starts (setup/form.js),
+  // with the values for the record's Platform Offer. The Technical Checklist fill leaves it alone.
   singleView: {
-    offers: ['Accelerate', 'Advanced'],
     section: 'SingleView Setup',
-    values: { 'SingleView Setup Type': 'MasterTag Enabled', 'SingleView Integration Status': 'New' }
+    byOffer: {
+      Accelerate: { 'SingleView Setup Type': 'MasterTag Enabled', 'SingleView Integration Status': 'New' },
+      Advanced: { 'SingleView Setup Type': 'MasterTag Enabled', 'SingleView Integration Status': 'New' },
+      Access: { 'SingleView Setup Type': 'SV not activated' }
+    }
   },
+
+  // The 🚀 setup names its tab group after the record's Signed Product ("<MID> setup" if it's empty).
+  signedProductLabel: 'Signed Product',
 
   // After Run and save, the 🚀 setup moves the record's Implementation Status on, as the TC would:
   // on the status path at the top of the record, click the "to" step, then "Mark as Current …".

@@ -1,0 +1,61 @@
+# Changelog
+
+What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
+
+**Setup: page 6 tries again, SingleView for Access, tab group by Signed Product (3.0.18, 1 December 2026)**
+- **Account details** (page 6) is checked again on a fresh load after saving. If **Strip path information** (or IP tracking) didn't stay ticked, it's ticked and saved again, up to 3 tries.
+- **Access** programmes now get **SingleView Setup Type → SV not activated** on the record (Accelerate and Advanced unchanged). Implementation Status and the Chatter summary wait for it, and the summary includes it.
+- The setup's **tab group is named after the record's Signed Product**, for the run and for Just open the tabs. Without one, it's "<MID> setup" as before.
+
+**Setup ticks Awin Click ID (awc) (3.0.17, 26 November 2026)**
+- Page 1, Tracking settings, now ticks **Awin Click ID (awc)** ("Automatically append awc to all links") along with Link Builder and relative URLs. A box that's already ticked is left alone, and the save is checked as before. Before this, only the Internal Review switched awc on afterwards.
+
+**The toolbar popup in the extension's own colours (3.0.16, 25 November 2026)**
+- The popup now matches the toolbar icon: dark, with the Awin flame's amber, orange and red, and the mascot in the header. It's no longer Salesforce blue on white, so it can't be mistaken for the old Moonfill menu. It stays dark in light mode too. The contents and buttons are unchanged.
+
+**The review keeps the test transactions when something needs a look (3.0.15, 25 November 2026)**
+- The Internal Review now deletes the test transactions last. If its report has anything for a person to check (a fix that didn't stick, a **To check**, a page not checked, or a test transaction that isn't in Tracking diagnosis), the review **keeps the test transactions** and waits. The panel lists what to check, with **Carry on and delete test transactions** and **Stop: keep them**. Either way it then updates the record and posts the report, which says whether they were deleted or kept. If everything passes, they're deleted straight away, as before.
+
+**New toolbar popup, FAQ, Awin staff only (3.0.14, 25 November 2026)**
+- Clicking the extension's toolbar button now shows **UI AutoSetup**, not the old Moonfill menu: the four tools and the button that starts each on the record, your Moonpull scans as before (Force paste, Copy result, History), a **Settings** button and the credits. It follows the Settings page's look, light or dark.
+- **[FAQ](FAQ.md)** for TCs and team leads.
+- **Licence: for Awin staff only.** Oscar Coleman's code may be used, copied and changed by Awin staff for their work for Awin, and isn't to be shared outside Awin (LICENSE, section 1). Moonfill and the Internal Review stay under their authors' own terms.
+
+**This repository (3.0.13, 24 November 2026)**
+- AutoSetup_Prototype_V2 starts here, with 3.0.13 as its first version.
+
+**Run and save sets Implementation Status to Consultation (3.0.12, 24 November 2026)**
+- When **Run and save** finishes, the setup marks **Consultation** as the record's current Implementation Status, as the procedure says, only if it's still **Not Started**. The Chatter summary says what happened.
+- **Moonfill waits up to 10 minutes** for a scan result (was 6.5) before it marks the scan as failed.
+
+**Internal Review reads the marketing checklist (3.0.10, 24 November 2026)**
+- **Enter the details by hand** in the review panel opens every field at once and stops the Chatter search. **Run Internal Review** is no longer greyed out: it says what's missing, or starts as soon as the record is read. (3.0.11)
+- **🔎 IR takes its inputs from the record's marketing checklist first**, as the setup does (Platform Offer, Commission type and Amount, Auto validation period). The setup's Chatter note is now the backup, then the "Implementation Checklist" post, then the form. Where they differ, the record's value is used and the panel says so.
+
+**Internal Review (added 19 November 2026, prototype)**
+- **🔎 IR runs the Internal Review** (Optimus IR v0.2.23) from the record, in a small panel window: MID from the record, Awin sign-in checked for you, fixes made and read back, test transactions deleted, record updated, report posted to Chatter. Shift-click for just the tabs.
+- The review's Salesforce update shares the record's edit lock with Moonfill and the checklist.
+- **The review checks against the setup's Chatter note** (the source of truth), keeps the setup's query string and the myshopify website of Shopify stores, and reads pre-join publishers, mobile tracking, Link Builder and approval the way the setup does.
+- **0 days of validation in the contract is set as −1** (not Access), by the setup and the review.
+- **The floating button's 🚀 Setup and 🔎 IR always start:** with Moonfill's row hidden (or not drawn yet), they no longer say "isn't on this record yet".
+- **LICENSE** and **NOTICE** added.
+- **One Settings page for all four tools:** Shared settings, then a block for each tool (the review's own settings page is gone).
+
+**Technical Checklist (added November 2026)**
+- One-click fill and save of the Technical Checklist (30 fields), with **Check page** and **Fill only**.
+- Pixel Sent from the record's creation date, and Successful Tracking Test from today's date.
+- Personal **Settings** for every checklist field.
+- **Platform templates** for 13 eCommerce platforms, picked by hand or detected from the client's site.
+- Usage counting by Assigned TC, to measure adoption. No client information is recorded.
+- **New Implementation setup:** a form on 🚀, then the setup pages are filled and saved one by one.
+- **Clear checklist** preset in the Template menu.
+- **The checklist needn't have been seen first:** Fill opens the Details tab and brings up the checklist (or SingleView Setup) itself, even if it was never scrolled to (as in Moonfill's own Techfill).
+- **Floating button** menu style (Settings), draggable, with 🌙 Scan, 🔎 IR and 🚀 Setup in its menu.
+- **Setup sign-in:** a sign-in page shown in a setup tab gets **Sign in to Awin**; a sign-out stops the run; **Retry failed pages** redoes only what didn't work.
+- **Simpler Chatter summary**, with the commission group and validation period first.
+- Moonfill's scan-field fill and the checklist fill never write to the record at the same time (a shared lock, from Moonfill upstream).
+
+**v2.1**
+- **Fills Salesforce fields from the result**, silently, right after the result is pasted: Moonpull Status, Consent Signals, Transparency & Consent Framework Plugin, AASAF and Consent Management Platform are set (existing values replaced) and saved. No setting; the notification only mentions fields that need a look.
+- **Record page buttons:** Submit Moonpull form (left), IR (middle), New Implementation (right). One **IR button** on the Case page.
+- **Temporary window** is tried after any retryable failure.

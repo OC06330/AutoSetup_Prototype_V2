@@ -60,7 +60,8 @@
       assignedTc: engine.assignedTc(document, cfg)
     };
     const note = commission.commissionSkip && type ? `Commission type is "${type}", so the commission group will be left for you (or enter it by hand).` : '';
-    return { values, missing, core, note };
+    const signedProduct = field(cfg.signedProductLabel || 'Signed Product');   // names the tab group
+    return { values, missing, core, note, signedProduct };
   }
 
   const ask = message => Promise.resolve().then(() => chrome.runtime.sendMessage(message)).then(a => a || { error: 'no answer' }, e => ({ error: e.message }));
@@ -333,15 +334,18 @@
     if (shopping) await shopping;   // the Website URL may change for Shopify stores, and Access's query string
     // Details entered by hand for the same site keep the site check's platform result.
     if (values !== record.values && values.landingPage === record.values.landingPage && 'ecommerce' in record.values) values = { ...values, ecommerce: record.values.ecommerce };
-    const answer = await ask({ action: 'tcaSetupRun', mid, values, save });
+    const group = record.signedProduct || '';
+    const answer = await ask({ action: 'tcaSetupRun', mid, values, save, group });
     if (!answer.ok) { $(manualForm().hidden ? '.error' : '.manual-error').textContent = `The setup couldn't start: ${answer.error}`; updateButtons(); return; }
     manualForm().hidden = true;
     results.length = 0;
     svResult = null;
     statusResult = null;
-    lastRun = { save, values, mid, siteNote, retries: 0, recordId: (location.pathname.match(/\/TSE__c\/([a-zA-Z0-9]+)/) || [])[1] || '' };
+    lastRun = { save, values, mid, group, siteNote, retries: 0, recordId: (location.pathname.match(/\/TSE__c\/([a-zA-Z0-9]+)/) || [])[1] || '' };
     beginProgress(PAGES.map((p, i) => i));
-    setSingleView(values.platformOffer, save);   // on this record tab, while the setup works in its own tabs
+    // On this record tab, while the setup works in its own tabs. The end of the run (status, Chatter)
+    // waits for it, so the record isn't still in edit then.
+    lastRun.svDone = setSingleView(values.platformOffer, save).catch(() => {});
   }
 
   // The progress view, for a run of the given pages (all ten, or the ones being retried).
@@ -374,24 +378,27 @@
     startFire();
   }
 
-  // Accelerate and Advanced programmes get the record's "SingleView Setup" checklist set at the start
-  // of the setup: saved with Run and save, left unsaved with Fill only. A problem here only gets a
-  // note: the setup pages carry on.
+  // The record's "SingleView Setup" checklist is set at the start of the setup, with the values for its
+  // Platform Offer: Accelerate and Advanced "MasterTag Enabled" and "New", Access "SV not activated".
+  // Saved with Run and save, left unsaved with Fill only. A problem here only gets a note: the setup
+  // pages carry on.
   async function setSingleView(offer, save) {
     const sv = cfg.singleView;
     const note = $('.sv');
     note.textContent = '';
-    if (!sv || !sv.offers.some(o => o.toLowerCase() === String(offer).toLowerCase())) return;
+    const offerKey = sv && Object.keys(sv.byOffer || {}).find(o => o.toLowerCase() === String(offer).toLowerCase());
+    if (!offerKey) return;
+    const values = sv.byOffer[offerKey];
     note.textContent = `${sv.section}: setting it on the record…`;
-    const fields = Object.entries(sv.values).map(([label, value]) => ({ label, value, excluded: false }));
+    const fields = Object.entries(values).map(([label, value]) => ({ label, value, excluded: false }));
     let result;
     try {
       result = await engine.run(document, { ...cfg, checklistTitle: sv.section }, fields, { mode: save ? 'save' : 'fill' });
     } catch (error) {
       result = { status: 'failed', message: error.message };
     }
-    svResult = { status: result.status, message: result.message, values: Object.values(sv.values) };
-    note.textContent = result.status === 'saved' ? `✓ ${sv.section} saved on the record (${Object.values(sv.values).join(', ')}).`
+    svResult = { status: result.status, message: result.message, values: Object.values(values) };
+    note.textContent = result.status === 'saved' ? `✓ ${sv.section} saved on the record (${Object.values(values).join(', ')}).`
       : result.status === 'filled' ? `✎ ${sv.section} filled on the record, not saved: check it, then click Salesforce's Save.`
         : `⚠ ${sv.section} wasn't set: ${result.message}`;
   }
@@ -553,7 +560,7 @@
       $('.retry').disabled = false;
       return;
     }
-    const answer = await ask({ action: 'tcaSetupRun', mid: lastRun.mid, values: lastRun.values, save: lastRun.save, only });
+    const answer = await ask({ action: 'tcaSetupRun', mid: lastRun.mid, values: lastRun.values, save: lastRun.save, group: lastRun.group, only });
     if (!answer.ok) { $('.current').textContent = `The retry couldn't start: ${answer.error}`; $('.retry').disabled = false; return; }
     lastRun.retries++;
     for (const i of only) results[i] = undefined;
@@ -637,6 +644,8 @@
     const run = lastRun;
     const post = async () => {
       if (run !== lastRun) return;   // a new run has started since
+      if (run.svDone) await run.svDone;   // SingleView Setup done on the record first
+      if (run !== lastRun) return;
       if (markIt) {
         try { await markStatus(); } catch (error) { statusResult = { status: 'failed', message: error.message }; $('.status').textContent = `⚠ Implementation Status wasn't changed: ${error.message}.`; }
       }
@@ -766,7 +775,7 @@
   }
   $('.stop').addEventListener('click', cancelRun);
   $('.backdrop').addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
-  $('.tabs-only').addEventListener('click', () => { if (mid && !notCreatedYet(mid)) ask({ action: 'openSetupTabs', mid }); close(); });
+  $('.tabs-only').addEventListener('click', () => { if (mid && !notCreatedYet(mid)) ask({ action: 'openSetupTabs', mid, group: (record && record.signedProduct) || '' }); close(); });
 
   // Moonfill's 🚀 button: caught before its own click handler runs.
   window.addEventListener('click', event => {

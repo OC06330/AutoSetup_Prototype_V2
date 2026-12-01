@@ -82,7 +82,7 @@ The other 15 fields, such as Tech notes, are left untouched. If the Implementati
 
 Template values only fill **empty** fields, so an answer that's already there is kept. If there's no Landing Page URL, no platform is recognised, or the signs point to two platforms, the default fill is used and the panel says why. Detection needs permission to read websites, which you grant once in Settings (**Allow platform detection**). Until then, the default fill is used.
 
-**SingleView Setup.** For **Accelerate** and **Advanced** programmes (the record's Platform Offer), the 🚀 setup sets the record's **SingleView Setup** checklist as it starts: SingleView Setup Type → **MasterTag Enabled**, SingleView Integration Status → **New**. **Run and save** saves it; **Fill only** leaves it unsaved. The result shows under the progress bar. For Access, and in the Technical Checklist fill, it's left alone. It doesn't matter whether that section has been scrolled to, or what the record's layout calls it: the fields are found by their names.
+**SingleView Setup.** The 🚀 setup sets the record's **SingleView Setup** checklist as it starts, by the record's Platform Offer. **Accelerate** and **Advanced**: SingleView Setup Type → **MasterTag Enabled**, SingleView Integration Status → **New**. **Access**: SingleView Setup Type → **SV not activated**, and Integration Status is left alone. **Run and save** saves it; **Fill only** leaves it unsaved. The result shows under the progress bar, and the end of the run (Implementation Status, Chatter) waits for it. The Technical Checklist fill leaves it alone. It doesn't matter whether that section has been scrolled to, or what the record's layout calls it: the fields are found by their names.
 
 **Settings.** For every checklist field you can choose:
 - **Team default** (the agreed answer)
@@ -119,7 +119,7 @@ Clicking **🚀 New Implementation** on a record sets up the programme in Awin. 
 
 Before anything starts, the box checks you're signed in to Awin (looking at the page Awin sends back, not just its address), and checks again when you click **Run and save** if the box has been open for more than a minute. If you're not signed in, it says so, with **Open Awin** and **Check again**. It also checks the record has everything listed above. If something is missing, it lists it, with **Enter the details by hand**, which opens a form filled in with whatever the record has. Without a Landing Page URL or Platform Offer, that form is the only way to run it.
 
-You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**. A progress bar then shows the pages being done one at a time. The red **✕** cancels: the page being filled is finished, and the rest aren't started.
+You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**. A progress bar then shows the pages being done one at a time. The pages open in a tab group named after the record's **Signed Product** (or "<MID> setup" if it's empty), and so does **Just open the tabs**. The red **✕** cancels: the page being filled is finished, and the rest aren't started.
 
 | Page | What the setup does |
 |---|---|
@@ -128,7 +128,7 @@ You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**
 | Commission groups | Add Default Commission Group, then Transaction Type, Commission Type, Publisher Commission |
 | Plugin store | Not for Access. Otherwise adds **R.O.EYE - Consent - SingleView** with its code line. The page shows no confirmation after saving, so no error counts as saved |
 | Tracking tag settings | **Conversion Tag and Image Pixel integrated** (the page is reloaded first) |
-| Account details | IP tracking, and stripping the referrer path when it has no valid domain |
+| Account details | IP tracking, and stripping the referrer path when it has no valid domain. After saving, the page is reloaded and checked again; if either box didn't stay ticked, it's ticked and saved again, up to 3 tries |
 | Mobile tracking | **Tracking is implemented on mobile site** |
 | Advertiser settings | Manual Approval, Validation Period Days |
 | Pre-join publishers | Publishers 45628 and 111, retried up to 5 times if the page shows an error |
@@ -151,7 +151,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.17 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.18 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -314,6 +314,13 @@ See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 Questions, bugs and ideas: contact the tool's author above, or the project owner (Oscar Coleman). For Moonfill itself: [GitHub Issues](https://github.com/OptimusRodier/moonfill).
 
 ## What's new
+
+The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**Setup: page 6 tries again, SingleView for Access, tab group by Signed Product (3.0.18, 1 December 2026)**
+- **Account details** (page 6) is checked again on a fresh load after saving. If **Strip path information** (or IP tracking) didn't stay ticked, it's ticked and saved again, up to 3 tries.
+- **Access** programmes now get **SingleView Setup Type → SV not activated** on the record (Accelerate and Advanced unchanged). Implementation Status and the Chatter summary wait for it, and the summary includes it.
+- The setup's **tab group is named after the record's Signed Product**, for the run and for Just open the tabs. Without one, it's "<MID> setup" as before.
 
 **Setup ticks Awin Click ID (awc) (3.0.17, 26 November 2026)**
 - Page 1, Tracking settings, now ticks **Awin Click ID (awc)** ("Automatically append awc to all links") along with Link Builder and relative URLs. A box that's already ticked is left alone, and the save is checked as before. Before this, only the Internal Review switched awc on afterwards.

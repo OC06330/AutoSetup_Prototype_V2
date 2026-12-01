@@ -68,6 +68,15 @@ test("tabs: 🚀 opens the setup's pages and 🔎 the review's, as one group eac
   assert.equal(t.created.length, 20, "nothing for MID 0, no MID, or other messages");
 });
 
+test("tabs: the setup box's \"Just open the tabs\" names the group after the record's Signed Product", async () => {
+  const t = tabsWorker();
+  t.send({ action: "openSetupTabs", mid: "131530", group: "  Fictional Retailer UK -\n Access " }, { tab: { id: 5, windowId: 3 } });
+  await settle();
+  t.send({ action: "openSetupTabs", mid: "131530", group: "" }, { tab: { id: 5, windowId: 3 } });
+  await settle();
+  assert.deepEqual(t.groups.map((g) => g.title), ["Fictional Retailer UK - Access", "131530 setup"]);
+});
+
 function casePage(links, url = "https://awin.lightning.force.com/lightning/r/Case/5003X00002abcdeQAA/view") {
   const dom = new JSDOM(`<html><head></head><body><div class="oneContent active">${links}
     <article class="slds-card"><div class="slds-card__header"><span class="slds-card__header-title">Case Details</span></div></article></div></body></html>`,

@@ -116,7 +116,7 @@ The ten Awin UI setup pages, from the record's Landing Page URL, Platform Offer,
 | Advertiser settings | Filled |
 | Pre-join publishers | Filled |
 
-For Accelerate and Advanced, it also sets the record's **SingleView Setup** section.
+It also sets the record's **SingleView Setup** section: MasterTag Enabled and New for Accelerate and Advanced, SV not activated for Access.
 
 ### New Implementation: what are Run and save and Fill only?
 - **Run and save** fills and saves each page, and checks the values stuck. Then it posts a summary to Chatter. If the record's **Implementation Status** is still **Not Started**, it marks it **Consultation**.

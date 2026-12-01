@@ -46,6 +46,7 @@
       <option value="related-tab">Related tab showing</option>
       <option value="consultation">Implementation Status already Consultation</option>
       <option value="no-path">No status path on the record</option>
+      <option value="no-product">Signed Product empty</option>
     </select>
   </label>
 </div>
@@ -78,7 +79,7 @@
   if (has('missing-option')) technical.find(f => f.label === 'Server to server').options = ['--None--', 'No', 'Exempt'];
   const commercial = [field({ label: 'Img tag implemented' }), field({ label: 'Tech notes' })];
   const singleView = [
-    { label: 'SingleView Setup Type', kind: 'picklist', options: ['--None--', 'MasterTag Enabled', 'Manual'] },
+    { label: 'SingleView Setup Type', kind: 'picklist', options: ['--None--', 'MasterTag Enabled', 'Manual', 'SV not activated'] },
     { label: 'SingleView Integration Status', kind: 'picklist', options: ['--None--', 'New', 'Live'] }
   ];
   const sections = [{ key: 'TC', title: 'Technical Checklist', fields: technical }, { key: 'SV', title: has('sv-renamed') ? 'SingleView' : 'SingleView Setup', fields: singleView }, { key: 'CC', title: 'Commercial Checklist', fields: commercial }];
@@ -252,6 +253,11 @@
         h('div', { class: 'slds-form-element slds-form-element_readonly' },
           h('div', { class: 'slds-form-element__label' }, h('span', { class: 'test-id__field-label', text: 'Platform Offer' })),
           h('div', { class: 'slds-form-element__control' }, h('span', { class: 'test-id__field-value', text: has('no-landing') ? '' : has('advanced') ? 'Advanced' : 'Access' })))),
+      h('records-record-layout-item', { 'field-label': 'Signed Product' },
+        h('div', { class: 'slds-form-element slds-form-element_readonly' },
+          h('div', { class: 'slds-form-element__label' }, h('span', { class: 'test-id__field-label', text: 'Signed Product' })),
+          h('div', { class: 'slds-form-element__control' }, h('span', { class: 'test-id__field-value' },
+            has('no-product') ? null : h('a', { href: '/lightning/r/Product2/01tMOCK/view', text: 'Fictional Retailer UK - Access' }))))),
       h('records-record-layout-item', { 'field-label': 'Assigned TC' },
         h('div', { class: 'slds-form-element slds-form-element_readonly' },
           h('div', { class: 'slds-form-element__label' }, h('span', { class: 'test-id__field-label', text: 'Assigned TC' })),

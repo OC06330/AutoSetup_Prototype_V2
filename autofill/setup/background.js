@@ -1,10 +1,12 @@
 // Programme setup, stage 3 (background): runs the setup started from the 🚀 New Implementation form.
-//   { action: 'tcaSetupRun', mid, values, save, only? }  →  { ok } at once; progress goes back to the record tab
+//   { action: 'tcaSetupRun', mid, values, save, group?, only? }  →  { ok } at once; progress goes back to the record tab
+//   group: the tab group's name, the record's Signed Product ("<MID> setup" without one).
 //   only: the pages to do (by position), for "Retry failed pages": the others are left as they are, and
 //   the tabs still open from the last run for this MID are used again.
 // Opens the setup's ten pages (autofill/pages.js) as a tab group, then works through them one
 // at a time: fill, save, wait for the page to settle, check. A page that fails is marked ⚠ and left
-// open, unsaved, and the run carries on. Pre-join publishers is retried, as it often errors once.
+// open, unsaved, and the run carries on. Pre-join publishers is retried, as it often errors once, and
+// Account details too, as its "Strip path information" box sometimes doesn't save the first time.
 (function () {
   const PAGES = ['Tracking settings', 'Invite user', 'Commission groups', 'Plugin store', 'Tracking tag settings',
     'Account details', 'Fee manager', 'Mobile tracking', 'Advertiser settings', 'Pre-join publishers'];
@@ -18,6 +20,14 @@
   // Commission groups is left for the TC when the record's commission isn't a percentage.
   const COMMISSION_PAGE = 2;
   let cancelRequested = false;
+  // Pages tried again when a try doesn't work, and how many tries in all: Pre-join publishers often
+  // shows an error the first time; Account details sometimes doesn't keep "Strip path information".
+  const RETRY = {
+    prejoin: { tries: T.retries, again: r => r.status === 'failed' },
+    account: { tries: 3, again: r => r.status !== 'saved' }
+  };
+  // Pages checked again on a fresh load after saving, so a box that only looks ticked doesn't pass.
+  const RECHECK_AFTER_RELOAD = new Set(['account']);
   const SYMBOL = { saved: '✓', filled: '✎', skipped: '⏭', unconfirmed: '⚠', failed: '⚠' };
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -106,25 +116,34 @@
 
   async function runPage(tabId, values, save) {
     let result;
-    for (let attempt = 1; attempt <= T.retries; attempt++) {
+    let tries = 1;
+    for (let attempt = 1; attempt <= tries; attempt++) {
       const filled = await fillWhenReady(tabId, values, save);
-      if (filled.status !== 'saving') return filled;
+      if (filled.status !== 'saving') return attempt > 1 ? { ...filled, attempts: attempt } : filled;
       await waitAfterSave(tabId);
       await sleep(T.settle);
       result = { ...(await ask(tabId, { action: 'tcaSetupVerify', values })), attempts: attempt };
+      if (result.status === 'saved' && RECHECK_AFTER_RELOAD.has(filled.page)) {
+        await reload(tabId);
+        await sleep(T.settle);
+        result = { ...(await ask(tabId, { action: 'tcaSetupVerify', values })), attempts: attempt };
+        if (result.status === 'saved') result.message = `${result.message} Checked again after reloading the page.`;
+      }
       if (filled.note) Object.assign(result, { message: `${result.message} ${filled.note}`, note: filled.note });
-      // Only Pre-join publishers is retried: it often shows an error on the first try.
-      if (result.status !== 'failed' || filled.page !== 'prejoin') return result;
-      if (attempt < T.retries) await sleep(T.retryWait);
+      const retry = RETRY[filled.page];
+      if (!retry || !retry.again(result)) return attempt > 1 ? { ...result, message: `${result.message} (on try ${attempt})` } : result;
+      tries = retry.tries;
+      if (attempt < tries) await sleep(T.retryWait);
     }
-    return { ...result, message: `${result.message} (tried ${T.retries} times)` };
+    return { ...result, message: `${result.message} (tried ${tries} times)` };
   }
 
   // The latest run's tabs, by page position: "Retry failed pages" uses them again, and "Sign in"
   // brings the one showing Awin's sign-in to the front.
   const last = { mid: null, tabs: [], group: null };
 
-  async function run({ mid, values, save, only }, recordTabId) {
+  async function run({ mid, values, save, only, group }, recordTabId) {
+    const groupTitle = String(group || '').replace(/\s+/g, ' ').trim() || `${mid} setup`;
     const progress = update => chrome.tabs.sendMessage(recordTabId, { action: 'tcaSetupProgress', ...update }).catch(() => {});
     cancelRequested = false;
     const urls = globalThis.TCAPages ? globalThis.TCAPages.setupUrls(mid) : null;   // the setup's page list (autofill/pages.js)
@@ -153,7 +172,7 @@
       if (!tab) {
         tab = await chrome.tabs.create({ url: urls[i], active: false });
         try {
-          if (last.group === null) { last.group = await chrome.tabs.group({ tabIds: [tab.id] }); await chrome.tabGroups.update(last.group, { title: `${mid} setup`, color: 'cyan' }); }
+          if (last.group === null) { last.group = await chrome.tabs.group({ tabIds: [tab.id] }); await chrome.tabGroups.update(last.group, { title: groupTitle, color: 'cyan' }); }
           else await chrome.tabs.group({ groupId: last.group, tabIds: [tab.id] });
         } catch { /* grouping is a nicety */ }
       }
@@ -340,7 +359,7 @@
     if (!mid || !message.values) { sendResponse({ ok: false, error: 'No MID or values.' }); return undefined; }
     if (/^0+$/.test(mid)) { sendResponse({ ok: false, error: 'the MID is 0: the advertiser hasn\'t been created in Awin yet.' }); return undefined; }
     sendResponse({ ok: true });
-    run({ mid, values: message.values, save: !!message.save, only: message.only }, sender && sender.tab ? sender.tab.id : null)
+    run({ mid, values: message.values, save: !!message.save, only: message.only, group: message.group }, sender && sender.tab ? sender.tab.id : null)
       .catch(error => console.error('Moonfill setup failed', error));
     return undefined;
   });
