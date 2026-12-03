@@ -10,7 +10,7 @@
 (function () {
   const PAGES = ['Tracking settings', 'Invite user', 'Commission groups', 'Plugin store', 'Tracking tag settings',
     'Account details', 'Fee manager', 'Mobile tracking', 'Advertiser settings', 'Pre-join publishers'];
-  const T = { load: 30000, settle: 1000, keepAlive: 20000, reloadStart: 4000, answer: 15000, retries: 5, retryWait: 3000, reloadDelay: 5000, signinWaits: 4, pageLimit: 120000 };
+  const T = { load: 30000, settle: 1000, keepAlive: 20000, reloadStart: 4000, answer: 15000, retries: 5, retryWait: 3000, reloadDelay: 5000, signinWaits: 4, pageLimit: 120000, stopReply: 500 };
   // Pages reloaded before filling (by position): Tracking tag settings often doesn't load fully first time.
   const RELOAD_FIRST = new Set([4]);
   // Pages that come pre-filled (Invite user, Fee manager): opened for reference, never filled.
@@ -19,15 +19,24 @@
   const PLUGIN_PAGE = 3;
   // Commission groups is left for the TC when the record's commission isn't a percentage.
   const COMMISSION_PAGE = 2;
-  let cancelRequested = false;
+  // The ✕ on the progress bar. Each run has a stop: until(promise) gives the promise's result, or throws
+  // STOPPED the moment ✕ is clicked, so nothing the run is waiting for holds it up.
+  const STOPPED = new Error('stopped');
+  const running = new Set();
+  function newStop(recordTabId) {
+    const stop = { recordTabId, stopped: false };
+    const clicked = new Promise(resolve => { stop.now = () => { stop.stopped = true; resolve(); }; });
+    stop.until = promise => Promise.race([clicked.then(() => { throw STOPPED; }), promise]);
+    return stop;
+  }
   // Pages tried again when a try doesn't work, and how many tries in all: Pre-join publishers often
   // shows an error the first time; Account details sometimes doesn't keep "Strip path information".
   const RETRY = {
     prejoin: { tries: T.retries, again: r => r.status === 'failed' },
     account: { tries: 3, again: r => r.status !== 'saved' }
   };
-  // Pages checked again on a fresh load after saving, so a box that only looks ticked doesn't pass.
-  const RECHECK_AFTER_RELOAD = new Set(['account']);
+  // Pages checked again after saving against what Awin has saved, so a box that only looks ticked doesn't pass.
+  const RECHECK_SAVED = new Set(['account']);
   const SYMBOL = { saved: '✓', filled: '✎', skipped: '⏭', unconfirmed: '⚠', failed: '⚠' };
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -59,8 +68,9 @@
     });
   }
 
-  // Reloads a tab and resolves once it has loaded again.
-  function reload(tabId) {
+  // Reloads a tab and resolves once it has loaded again. With a url, it's opened afresh in the same tab
+  // instead: reloading a submitted form's result would bring up the browser's "resend?" question.
+  function reload(tabId, url) {
     return new Promise(resolve => {
       let timer;
       const onUpdated = (id, info) => {
@@ -71,14 +81,15 @@
       };
       chrome.tabs.onUpdated.addListener(onUpdated);
       timer = setTimeout(() => { chrome.tabs.onUpdated.removeListener(onUpdated); waitForLoad(tabId).then(resolve); }, T.reloadStart);
-      chrome.tabs.reload(tabId).catch(() => {});
+      (url ? chrome.tabs.update(tabId, { url }) : chrome.tabs.reload(tabId)).catch(() => {});
     });
   }
 
   // Message the page, retrying while its script is still starting up.
-  async function ask(tabId, message) {
+  async function ask(tabId, message, stop) {
     const end = Date.now() + T.answer;
     for (;;) {
+      if (stop && stop.stopped) throw STOPPED;   // nothing more is sent to the page
       try {
         const answer = await chrome.tabs.sendMessage(tabId, message);
         if (answer) return answer;
@@ -102,40 +113,58 @@
 
   // Asks the page to fill itself; if it's on Awin's sign-in pages (a redirect still going on), waits
   // for it to come back to the setup page first.
-  async function fillWhenReady(tabId, values, save) {
+  async function fillWhenReady(tabId, values, save, stop) {
     for (let wait = 0; ; wait++) {
-      const filled = await ask(tabId, { action: 'tcaSetupFill', values, save });
+      const filled = await ask(tabId, { action: 'tcaSetupFill', values, save }, stop);
       if (filled.status !== 'signin') return filled;
       if (wait >= T.signinWaits) {
         return { status: 'failed', signin: true, message: filled.login ? 'Awin asked to sign in again in this tab.' : `${filled.message} It didn't return to the setup page.` };
       }
-      await waitAfterSave(tabId);   // a redirect: wait for the next page load
-      await sleep(T.settle);
+      await stop.until(waitAfterSave(tabId));   // a redirect: wait for the next page load
+      await stop.until(sleep(T.settle));
     }
   }
 
-  async function runPage(tabId, values, save) {
+  // at: how far it got, for a run stopped partway ({ filling, saving, saveDone }).
+  async function runPage(tabId, url, values, save, stop, at) {
+    const verify = () => stop.until(ask(tabId, { action: 'tcaSetupVerify', values }, stop));
+    const until = stop.until;
     let result;
     let tries = 1;
     for (let attempt = 1; attempt <= tries; attempt++) {
-      const filled = await fillWhenReady(tabId, values, save);
+      Object.assign(at, { filling: true, saving: false });
+      const filled = await until(fillWhenReady(tabId, values, save, stop));
+      at.saving = filled.status === 'saving';
       if (filled.status !== 'saving') return attempt > 1 ? { ...filled, attempts: attempt } : filled;
-      await waitAfterSave(tabId);
-      await sleep(T.settle);
-      result = { ...(await ask(tabId, { action: 'tcaSetupVerify', values })), attempts: attempt };
-      if (result.status === 'saved' && RECHECK_AFTER_RELOAD.has(filled.page)) {
-        await reload(tabId);
-        await sleep(T.settle);
-        result = { ...(await ask(tabId, { action: 'tcaSetupVerify', values })), attempts: attempt };
-        if (result.status === 'saved') result.message = `${result.message} Checked again after reloading the page.`;
+      await until(waitAfterSave(tabId));
+      at.saveDone = true;
+      await until(sleep(T.settle));
+      result = { ...(await verify()), attempts: attempt };
+      if (RECHECK_SAVED.has(filled.page) && (result.status !== 'saved'
+        || !(await until(ask(tabId, { action: 'tcaSetupRecheck', url }, stop))).saved)) {
+        // Not clearly saved: open the page afresh (still in the background) and look. A retry starts from there.
+        await until(reload(tabId, url));
+        await until(sleep(T.settle));
+        result = { ...(await verify()), attempts: attempt };
       }
       if (filled.note) Object.assign(result, { message: `${result.message} ${filled.note}`, note: filled.note });
       const retry = RETRY[filled.page];
       if (!retry || !retry.again(result)) return attempt > 1 ? { ...result, message: `${result.message} (on try ${attempt})` } : result;
       tries = retry.tries;
-      if (attempt < tries) await sleep(T.retryWait);
+      if (attempt < tries) await until(sleep(T.retryWait));
     }
     return { ...result, message: `${result.message} (tried ${tries} times)` };
+  }
+
+  // ✕ was clicked during this page: tell the page to stop too, then say how far it got. A page that
+  // hadn't been touched (or only loaded) counts as not started; otherwise it needs a look.
+  async function stopPage(tabId, at) {
+    if (!at.filling) return { status: 'cancelled', message: 'not started (cancelled)' };
+    const reply = await Promise.race([
+      Promise.resolve().then(() => chrome.tabs.sendMessage(tabId, { action: 'tcaSetupStop' })).catch(() => null), sleep(T.stopReply)]);
+    const mayBeSaved = at.saveDone || (at.saving && !(reply && reply.saveStopped)) || !!(reply && reply.saved);
+    return { status: 'unconfirmed', message: mayBeSaved ? 'Stopped after Save was clicked, before it was checked: check it.'
+      : reply ? 'Stopped partway: this page wasn\'t saved.' : 'Stopped partway: check this page.' };
   }
 
   // The latest run's tabs, by page position: "Retry failed pages" uses them again, and "Sign in"
@@ -145,7 +174,7 @@
   async function run({ mid, values, save, only, group }, recordTabId) {
     const groupTitle = String(group || '').replace(/\s+/g, ' ').trim() || `${mid} setup`;
     const progress = update => chrome.tabs.sendMessage(recordTabId, { action: 'tcaSetupProgress', ...update }).catch(() => {});
-    cancelRequested = false;
+    const stop = newStop(recordTabId);
     const urls = globalThis.TCAPages ? globalThis.TCAPages.setupUrls(mid) : null;   // the setup's page list (autofill/pages.js)
     if (!urls || urls.length !== PAGES.length) {
       progress({ done: true, error: 'The list of setup pages didn\'t load, so the setup can\'t run. Reload the extension, or use "Just open the tabs".' });
@@ -164,6 +193,7 @@
     const ensureOpen = k => (k < pages.length ? (opening[k] = opening[k] || open(k)) : Promise.resolve(null));
     const open = async k => {
       if (k > 0) await opening[k - 1];   // keep the tabs in order
+      if (stop.stopped) return null;
       const i = pages[k];
       let tab = null;
       if (retrying && tabs[i]) {   // a retry: the page's tab from the last run, loaded again
@@ -185,16 +215,18 @@
     let signedOut = false;
     // Keeps the background script awake for the whole run, even with the browser in the background.
     const awake = setInterval(() => { try { chrome.runtime.getPlatformInfo().catch(() => {}); } catch { /* not available */ } }, T.keepAlive);
+    const notStartedFrom = k => { for (let j = k; j < pages.length; j++) progress({ index: pages[j], name: PAGES[pages[j]], status: 'cancelled', message: 'not started (cancelled)' }); };
+    running.add(stop);
     try {
     for (let k = 0; k < pages.length; k++) {
       const i = pages[k];
+      if (stop.stopped) { notStartedFrom(k); break; }
       progress({ index: i, name: PAGES[i], status: 'working' });
-      await ensureOpen(k);
+      try { await stop.until(ensureOpen(k)); } catch (error) { if (error !== STOPPED) throw error; }
+      if (stop.stopped) { notStartedFrom(k); break; }
       let result;
-      if (cancelRequested) {
-        for (let j = k; j < pages.length; j++) progress({ index: pages[j], name: PAGES[pages[j]], status: 'cancelled', message: 'not started (cancelled)' });
-        break;
-      }
+      const at = {};
+      let timer;
       const skip = ALWAYS_SKIPPED.has(i) ? 'comes pre-filled'
         : i === PLUGIN_PAGE && values.platformOffer === 'Access' ? 'not needed for Access'
           : i === COMMISSION_PAGE && values.commissionSkip ? values.commissionSkip : null;
@@ -208,21 +240,22 @@
         continue;
       }
       try {
-        await waitForLoad(tabs[i].id);
+        await stop.until(waitForLoad(tabs[i].id));
         ensureOpen(k + 1);
         if (RELOAD_FIRST.has(i)) {
           progress({ index: i, name: PAGES[i], status: 'working', message: 'reloading the page first' });
-          await sleep(Math.max(0, T.reloadDelay - (Date.now() - openedAt[i])));   // 5 s after it opened
-          await reload(tabs[i].id);
+          await stop.until(sleep(Math.max(0, T.reloadDelay - (Date.now() - openedAt[i]))));   // 5 s after it opened
+          await stop.until(reload(tabs[i].id));
         }
-        await sleep(T.settle);
+        await stop.until(sleep(T.settle));
         // A page that never answers (for example after the Awin session expired) can't hold up the run.
-        let timer;
         const limit = new Promise(resolve => { timer = setTimeout(() => resolve({ status: 'failed', message: `No result after ${Math.round(T.pageLimit / 1000)} s. If your Awin session has expired, sign in, then use Retry failed pages.` }), T.pageLimit); });
-        result = await Promise.race([runPage(tabs[i].id, values, save), limit]);
-        clearTimeout(timer);
+        result = await stop.until(Promise.race([runPage(tabs[i].id, urls[i], values, save, stop, at), limit]));
       } catch (error) {
-        result = { status: 'failed', message: `Unexpected error: ${error.message}` };
+        result = error === STOPPED ? await stopPage(tabs[i].id, at) : { status: 'failed', message: `Unexpected error: ${error.message}` };
+        if (result.status === 'cancelled') { notStartedFrom(k); break; }
+      } finally {
+        clearTimeout(timer);
       }
       // A page that failed on Awin's sign-in page (or never answered there) is flagged, so the TC is
       // offered to sign in in that tab and retry.
@@ -233,7 +266,8 @@
       chrome.tabs.sendMessage(tabs[i].id, { action: 'tcaSetupMark', symbol: SYMBOL[result.status] || '⚠' }).catch(() => {});
       progress({ index: i, name: PAGES[i], status: result.status, message: result.message, note: result.note, diagnostics: result.diagnostics, signin: !!result.signin });
       // Signed out of Awin altogether? Then the next pages would only fail the same way: stop here.
-      if (result.signin && k < pages.length - 1 && (await checkSession(mid)).signedIn === false) {
+      if (result.signin && k < pages.length - 1 && !stop.stopped
+        && (await stop.until(checkSession(mid)).catch(() => ({}))).signedIn === false) {
         signedOut = true;
         for (let j = k + 1; j < pages.length; j++) progress({ index: pages[j], name: PAGES[pages[j]], status: 'cancelled', message: 'not started: signed out of Awin' });
         break;
@@ -241,16 +275,16 @@
     }
     } finally {
       clearInterval(awake);
+      running.delete(stop);
     }
 
     const needsLook = results.filter(r => r.status === 'failed' || r.status === 'unconfirmed');
     const count = s => results.filter(r => r.status === s).length;
-    const cancelled = cancelRequested;
+    const cancelled = stop.stopped;
     const notStarted = pages.length - results.length;
     const summary = [count('saved') && `${count('saved')} saved`, count('filled') && `${count('filled')} filled (not saved)`,
       count('skipped') && `${count('skipped')} skipped`, needsLook.length && `${needsLook.length} need a look`,
       (cancelled || signedOut) && notStarted && `${notStarted} not started`].filter(Boolean).join(', ') || 'nothing done';
-    cancelRequested = false;
     progress({ done: true, summary, cancelled, signedOut, needsLook: needsLook.length, retried: retrying ? pages : null });
     try {
       chrome.notifications.create(`tcaSetup-${mid}-${Date.now()}`, {
@@ -345,10 +379,11 @@
     return true;
   });
 
-  // The ✕ on the progress bar: the page being filled is finished, then the run stops.
+  // The ✕ on the progress bar: this record's run stops at once, partway through a page if need be.
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || message.action !== 'tcaSetupCancel') return undefined;
-    cancelRequested = true;
+    const tabId = sender && sender.tab ? sender.tab.id : null;
+    for (const stop of running) if (stop.recordTabId === tabId) stop.now();
     sendResponse({ ok: true });
     return undefined;
   });

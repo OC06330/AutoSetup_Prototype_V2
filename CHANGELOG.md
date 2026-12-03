@@ -2,6 +2,11 @@
 
 What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
 
+**Setup: ✕ stops at once, page 6 checked in the background (3.0.19, 3 December 2026)**
+- The red **✕** now stops the setup straight away, even partway through a page, instead of finishing that page first. Nothing more is typed, clicked or opened, and a Save that was about to be clicked isn't.
+- The page it stopped on is marked ⚠ and says whether Save had already been clicked. The rest are listed as not started. **Retry failed pages** picks up from there.
+- **Account details** (page 6) is now double-checked in the background: the saved settings are read without reloading the tab, so you're no longer pulled back to it. The page is only opened again, behind the scenes, if a box didn't save.
+
 **Setup: page 6 tries again, SingleView for Access, tab group by Signed Product (3.0.18, 1 December 2026)**
 - **Account details** (page 6) is checked again on a fresh load after saving. If **Strip path information** (or IP tracking) didn't stay ticked, it's ticked and saved again, up to 3 tries.
 - **Access** programmes now get **SingleView Setup Type → SV not activated** on the record (Accelerate and Advanced unchanged). Implementation Status and the Chatter summary wait for it, and the summary includes it.

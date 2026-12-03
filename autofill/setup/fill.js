@@ -2,10 +2,31 @@
 // setup form, then saves it. Driven by the background script, one page at a time:
 //   { action: 'tcaSetupFill', values, save }  →  { status: 'skipped' | 'filled' | 'saving' | 'failed', message }
 //   { action: 'tcaSetupVerify', values }       →  { status: 'saved' | 'unconfirmed' | 'failed', message }
+//   { action: 'tcaSetupRecheck', url }  →  { saved }: what Awin now has saved, read without touching the tab
+//   { action: 'tcaSetupStop' }  →  { ok, saved, saveStopped }: stops filling at once (the ✕). saved: Save had
+//   already been clicked; saveStopped: it was about to be, and wasn't.
 // Fields are found by their id where the page check showed a stable one, otherwise by their visible
 // text (label or option), so pages whose structure the check couldn't see still work.
 (function (root) {
-  const { all, cleanText, visible, closest, norm, setNative, clickLikeUser, waitFor, sleep } = root.TCAEngine.dom;
+  const dom = root.TCAEngine.dom;
+  const { all, cleanText, visible, closest, norm } = dom;
+
+  // The ✕: once stopped, every wait, click and edit below throws, so the fill ends where it is.
+  class StoppedError extends Error {}
+  const run = { stopped: false, stops: 0, filling: null, saveTimer: null, saved: false };
+  const checkStop = () => { if (run.stopped) throw new StoppedError('stopped'); };
+  const setNative = (...a) => { checkStop(); return dom.setNative(...a); };
+  const clickLikeUser = (...a) => { checkStop(); return dom.clickLikeUser(...a); };
+  const sleep = async ms => { checkStop(); await dom.sleep(ms); checkStop(); };
+  const waitFor = async (check, ...a) => { const value = await dom.waitFor(() => { checkStop(); return check(); }, ...a); checkStop(); return value; };
+  function stopFill() {
+    run.stopped = true;
+    run.stops++;
+    const saveStopped = run.saveTimer !== null;
+    clearTimeout(run.saveTimer);
+    run.saveTimer = null;
+    return { ok: true, saved: run.saved, saveStopped };
+  }
   const NOISE = '.sr-only, .visually-hidden, script, style, svg';
   const CONTROL = 'input:not([type="hidden"]), select, textarea, [contenteditable="true"], [role="combobox"], [role="listbox"], [role="checkbox"], [role="switch"]';
   const TRIGGER = '.ng-select, mat-select, .mat-select, .mat-mdc-select, .select2-container, .chosen-container, .p-dropdown, [role="combobox"], [aria-haspopup="listbox"], select';
@@ -14,7 +35,7 @@
   const SUCCESS = '.alert-success, .toast-success, .notification-success';
 
   // Timings (ms). quiet: how long the page must stop changing before it counts as loaded.
-  const T = { quiet: 1200, quietMax: 15000, recheck: 1500 };
+  const T = { quiet: 1200, quietMax: 15000, recheck: 1500, recheckFetch: 10000 };
 
   // Waits until the page has stopped changing (its data has arrived and been drawn), or quietMax.
   function settled() {
@@ -226,7 +247,7 @@
     const select = shown('select').find(s => [...s.options].some(o => same(o.text, option)));
     if (select) { chooseNative(select, option, name); return select; }
     for (const trigger of shown(TRIGGER)) {
-      try { await choose(trigger, option, name); return trigger; } catch { doc().body.click(); /* close it and try the next one */ }
+      try { await choose(trigger, option, name); return trigger; } catch (error) { if (error instanceof StoppedError) throw error; doc().body.click(); /* close it and try the next one */ }
     }
     fail(`No dropdown on the page offers "${option}".`);
   }
@@ -256,7 +277,8 @@
       if (off()) fail(`The ${name} button stayed disabled: the page didn't register the changes.`);
     }
     // Answer first: a classic form reloads the page as soon as it's submitted.
-    setTimeout(() => clickLikeUser(el), 100);
+    checkStop();
+    run.saveTimer = setTimeout(() => { run.saveTimer = null; run.saved = true; dom.clickLikeUser(el); }, 100);
     return { status: 'saving', message: `${name} clicked.` };
   }
 
@@ -640,6 +662,7 @@
         ensureChecked(byId('referer_truncation_isDomainIncludeInvalid'), 'Strip path information if referrer has no valid domain');
       },
       save: () => byId('tracking-masterdata-submit'),
+      savedBoxes: ['ipTrackingEnabled', 'referer_truncation_isDomainIncludeInvalid'],
       verify: () => [byId('ipTrackingEnabled')?.checked, byId('referer_truncation_isDomainIncludeInvalid')?.checked]
     },
     { key: 'fee', name: 'Fee manager', match: /\/finance\/fee-manager\//, skip: () => 'comes pre-filled' },
@@ -712,7 +735,20 @@
   // A sign-in form shown in place of the setup page (a password box), whatever the address says.
   const signInForm = () => shown('input[type="password"]').length > 0;
 
-  async function fillPage(values, save) {
+  // One fill at a time: a new one waits for a stopped one to wind down.
+  function fillPage(values, save) {
+    const before = run.filling;
+    const stops = run.stops;
+    return (run.filling = (async () => {
+      if (before) await before.catch(() => {});
+      if (run.stops !== stops) return { status: 'cancelled', message: 'Stopped.' };
+      run.stopped = false;
+      run.saved = false;
+      return fillNow(values, save);
+    })());
+  }
+
+  async function fillNow(values, save) {
     const page = pageFor();
     if (signInForm()) return { status: 'signin', message: 'Awin\'s sign-in form is showing.', login: true };
     if (!page) {
@@ -724,6 +760,7 @@
     if (why) return { status: 'skipped', message: `Skipped: ${why}.`, page: page.key };
     try {
       await settled();
+      checkStop();
       const early = await page.fill(values);
       const note = early && early.note;
       if (early && early.status) return { ...early, page: page.key };
@@ -731,6 +768,7 @@
       const upToDate = page.verify && (() => { try { return page.verify(values).every(Boolean); } catch { return false; } });
       return { ...(await clickSave(page.save(), 'Save', upToDate)), page: page.key, note };
     } catch (error) {
+      if (error instanceof StoppedError) return { status: 'cancelled', message: 'Stopped.', page: page.key };
       return { status: 'failed', message: error instanceof SetupError ? error.message : `Unexpected error: ${error.message}`, page: page.key, diagnostics: page.diagnose ? page.diagnose() : diagnostics() };
     }
   }
@@ -746,6 +784,20 @@
     if (!checks.length && successShown()) return { status: 'saved', message: 'Saved.', page: page.key };
     if (!checks.length && page.noConfirmation) return { status: 'saved', message: 'Saved (this page shows no confirmation; no error was shown).', page: page.key };
     return { status: 'unconfirmed', message: checks.length ? 'Saved, but the page doesn\'t show every value afterwards: check it.' : 'Save was clicked; the page showed no confirmation: check it.', page: page.key };
+  }
+
+  // Fetches a fresh copy of the page and reads its tick boxes, so the tab itself never reloads (reloading
+  // the result of a submitted form makes the browser ask about resending it, in front of the user).
+  // Only a clear "all ticked" counts; anything else is left for the run to check on the page.
+  async function recheck(url) {
+    const boxes = (pageFor() || {}).savedBoxes;
+    if (!boxes) return { saved: false };
+    try {
+      const response = await root.fetch(url, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(T.recheckFetch) });
+      if (!response.ok) return { saved: false };
+      const copy = new root.DOMParser().parseFromString(await response.text(), 'text/html');
+      return { saved: boxes.every(id => { const el = copy.getElementById(id); return !!el && el.hasAttribute('checked'); }) };
+    } catch { return { saved: false }; }
   }
 
   // What the page looked like when a field couldn't be found: frames are the usual reason.
@@ -764,13 +816,15 @@
     doc().title = `${symbol} ${doc().title.replace(/^[✓⚠⏭✎] /, '')}`;
   }
 
-  root.TCASetupFill = { T, PAGES, PLATFORM_APPEND, PLUGIN, PUBLISHERS, fillPage, verifyPage, pageFor, mark };
+  root.TCASetupFill = { T, PAGES, PLATFORM_APPEND, PLUGIN, PUBLISHERS, fillPage, stopFill, verifyPage, recheck, pageFor, mark };
 
   if (root.top !== root || !root.chrome || !root.chrome.runtime || !root.chrome.runtime.onMessage) return;
   root.chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message) return undefined;
     if (message.action === 'tcaSetupFill') { fillPage(message.values, message.save).then(sendResponse); return true; }
-    if (message.action === 'tcaSetupVerify') { verifyPage(message.values).then(sendResponse); return true; }
+    if (message.action === 'tcaSetupVerify') { verifyPage(message.values).then(sendResponse, error => sendResponse({ status: 'cancelled', message: error.message })); return true; }
+    if (message.action === 'tcaSetupRecheck') { recheck(message.url).then(sendResponse); return true; }
+    if (message.action === 'tcaSetupStop') { sendResponse(stopFill()); return undefined; }
     if (message.action === 'tcaSetupMark') { mark(message.symbol); sendResponse({ ok: true }); return undefined; }
     return undefined;
   });

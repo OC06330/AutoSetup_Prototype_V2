@@ -119,7 +119,7 @@ Clicking **🚀 New Implementation** on a record sets up the programme in Awin. 
 
 Before anything starts, the box checks you're signed in to Awin (looking at the page Awin sends back, not just its address), and checks again when you click **Run and save** if the box has been open for more than a minute. If you're not signed in, it says so, with **Open Awin** and **Check again**. It also checks the record has everything listed above. If something is missing, it lists it, with **Enter the details by hand**, which opens a form filled in with whatever the record has. Without a Landing Page URL or Platform Offer, that form is the only way to run it.
 
-You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**. A progress bar then shows the pages being done one at a time. The pages open in a tab group named after the record's **Signed Product** (or "<MID> setup" if it's empty), and so does **Just open the tabs**. The red **✕** cancels: the page being filled is finished, and the rest aren't started.
+You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**. A progress bar then shows the pages being done one at a time. The pages open in a tab group named after the record's **Signed Product** (or "<MID> setup" if it's empty), and so does **Just open the tabs**. The red **✕** stops the setup at once, even partway through a page: that page is marked ⚠ and says whether Save had already been clicked (a Save already clicked can't be undone), and the rest aren't started.
 
 | Page | What the setup does |
 |---|---|
@@ -128,7 +128,7 @@ You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**
 | Commission groups | Add Default Commission Group, then Transaction Type, Commission Type, Publisher Commission |
 | Plugin store | Not for Access. Otherwise adds **R.O.EYE - Consent - SingleView** with its code line. The page shows no confirmation after saving, so no error counts as saved |
 | Tracking tag settings | **Conversion Tag and Image Pixel integrated** (the page is reloaded first) |
-| Account details | IP tracking, and stripping the referrer path when it has no valid domain. After saving, the page is reloaded and checked again; if either box didn't stay ticked, it's ticked and saved again, up to 3 tries |
+| Account details | IP tracking, and stripping the referrer path when it has no valid domain. After saving, the saved settings are checked again in the background, without reloading the tab; if either box didn't stay ticked, it's ticked and saved again, up to 3 tries |
 | Mobile tracking | **Tracking is implemented on mobile site** |
 | Advertiser settings | Manual Approval, Validation Period Days |
 | Pre-join publishers | Publishers 45628 and 111, retried up to 5 times if the page shows an error |
@@ -151,7 +151,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.18 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.19 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -316,6 +316,11 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**Setup: ✕ stops at once, page 6 checked in the background (3.0.19, 3 December 2026)**
+- The red **✕** now stops the setup straight away, even partway through a page, instead of finishing that page first. Nothing more is typed, clicked or opened, and a Save that was about to be clicked isn't.
+- The page it stopped on is marked ⚠ and says whether Save had already been clicked. The rest are listed as not started. **Retry failed pages** picks up from there.
+- **Account details** (page 6) is now double-checked in the background: the saved settings are read without reloading the tab, so you're no longer pulled back to it. The page is only opened again, behind the scenes, if a box didn't save.
 
 **Setup: page 6 tries again, SingleView for Access, tab group by Signed Product (3.0.18, 1 December 2026)**
 - **Account details** (page 6) is checked again on a fresh load after saving. If **Strip path information** (or IP tracking) didn't stay ticked, it's ticked and saved again, up to 3 tries.

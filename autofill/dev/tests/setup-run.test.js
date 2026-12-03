@@ -524,6 +524,7 @@ function runner(answers) {
       get: async id => ({id, status: 'complete'}),
       group: async () => 1,
       reload: async id => { context.reloaded.push(id); },
+      update: async (id, o) => { context.navigated.push([id, o]); return {id, ...o}; },
       sendMessage: async (tabId, m) => { sent.push([tabId, m.action, m.symbol || m.status || m.index]); return answers(tabId - 100, m); },
       onUpdated: {addListener: () => {}, removeListener: () => {}}
     },
@@ -532,11 +533,12 @@ function runner(answers) {
   };
   context.usage = [];
   context.reloaded = [];
+  context.navigated = [];
   context.TCAUsageWorker = {add: e => context.usage.push(e)};
   vm.runInContext('globalThis.TCAPages = { setupUrls: mid => Array.from({length: 10}, (_, i) => `https://ui.awin.com/page${i}/${mid}`) };', context);
   vm.runInContext(read('setup/background.js'), context);
   Object.assign(context.TCASetupRunner.T, {settle: 1, reloadStart: 5, answer: 50, retryWait: 1, reloadDelay: 1, signinWaits: 4});
-  const start = message => new Promise(resolve => { for (const l of listeners) l(message, {tab: {id: 7}}, resolve); });
+  const start = (message, tab = 7) => new Promise(resolve => { for (const l of listeners) l(message, {tab: {id: tab}}, resolve); });
   return {context, sent, created, start};
 }
 
@@ -627,22 +629,47 @@ test('runner: keeps the background script awake during a run, and stops afterwar
   assert.equal(pings, during, 'no more pings after the run');
 });
 
-test('runner: Account details is checked again after a reload, and filled and saved again if Strip path information didn\'t stick', async () => {
-  let fills = 0, checks = 0;
+test('runner: Account details is checked again in the background: the tab isn\'t reloaded or brought forward', async () => {
   const {context, start} = runner((index, m) => {
-    if (m.action === 'tcaSetupFill') { if (index !== 5) return {status: 'skipped', message: 'Skipped.'}; fills++; return {status: 'saving', page: 'account'}; }
-    if (m.action === 'tcaSetupVerify') {
-      checks++;   // 1st try: looks saved, but not after the reload; 2nd try: saved both times
-      return checks === 2 ? {status: 'unconfirmed', message: 'Saved, but the page doesn\'t show every value afterwards: check it.', page: 'account'} : {status: 'saved', message: 'Saved and checked.', page: 'account'};
-    }
+    if (m.action === 'tcaSetupFill') return index === 5 ? {status: 'saving', page: 'account'} : {status: 'skipped', message: 'Skipped.'};
+    if (m.action === 'tcaSetupVerify') return {status: 'saved', message: 'Saved and checked.', page: 'account'};
+    if (m.action === 'tcaSetupRecheck') { assert.equal(m.url, 'https://ui.awin.com/page5/1'); return {saved: true}; }
     return {ok: true};
   });
   await start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: true});
   for (let i = 0; i < 300 && !context.notified; i++) await tick(10);
-  assert.equal(fills, 2, 'filled and saved a second time');
-  assert.equal(checks, 4, 'each save checked, then checked again after a reload');
-  assert.equal(context.reloaded.filter(id => id === 105).length, 2);
-  assert.match(context.notified.message, /1 saved/);
+  assert.match(context.notified.message, /^1 saved/);
+  assert.deepEqual([context.reloaded.filter(id => id === 105), context.navigated], [[], []]);
+});
+
+test('runner: if Strip path information didn\'t stick, Account details is opened afresh in the background, filled and saved again', async () => {
+  let fills = 0, rechecks = 0;
+  const {context, start} = runner((index, m) => {
+    if (m.action === 'tcaSetupFill') { if (index !== 5) return {status: 'skipped', message: 'Skipped.'}; fills++; return {status: 'saving', page: 'account'}; }
+    if (m.action === 'tcaSetupVerify') return context.navigated.length === 1 && fills === 1
+      ? {status: 'unconfirmed', message: 'Saved, but the page doesn\'t show every value afterwards: check it.', page: 'account'}
+      : {status: 'saved', message: 'Saved and checked.', page: 'account'};
+    if (m.action === 'tcaSetupRecheck') return {saved: ++rechecks === 2};
+    return {ok: true};
+  });
+  await start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: true});
+  for (let i = 0; i < 300 && !context.notified; i++) await tick(10);
+  assert.deepEqual([fills, rechecks], [2, 2]);
+  assert.deepEqual(plain(context.navigated), [[105, {url: 'https://ui.awin.com/page5/1'}]], 'never made the active tab');
+  assert.deepEqual(context.reloaded.filter(id => id === 105), []);
+  assert.match(context.notified.message, /^1 saved/);
+});
+
+test('page: the background check reads the saved copy; only both boxes ticked counts, and errors or a sign-in page don\'t', async () => {
+  const w = awin('/provider/merchant-settings/123456/account-details/network/awin', '<input type="checkbox" id="ipTrackingEnabled" checked><input type="checkbox" id="referer_truncation_isDomainIncludeInvalid" checked>');
+  const says = async (text, ok = true) => { w.fetch = async () => ({ok, text: async () => text}); return (await w.TCASetupFill.recheck('https://ui.awin.com/x')).saved; };
+  const page = strip => `<input type="checkbox" id="ipTrackingEnabled" checked="checked"><input type="checkbox" id="referer_truncation_isDomainIncludeInvalid" ${strip}>`;
+  assert.equal(await says(page('checked')), true);
+  assert.equal(await says(page('')), false, 'ticked on screen, not saved');
+  assert.equal(await says(page('checked'), false), false);
+  assert.equal(await says('<form><input type="password"></form>'), false);
+  w.fetch = async () => { throw new Error('network'); };
+  assert.equal((await w.TCASetupFill.recheck('https://ui.awin.com/x')).saved, false);
 });
 
 test('runner: Account details gives up after 3 tries and says so; other pages aren\'t reloaded or retried', async () => {
@@ -830,7 +857,7 @@ test('form: the progress bar fills as pages finish; the red ✕ cancels; the end
   stop.click();
   await tick();
   assert.equal(chrome.messages.at(-1).action, 'tcaSetupCancel');
-  assert.match(ui.querySelector('.current').textContent, /Cancelling/);
+  assert.match(ui.querySelector('.current').textContent, /^Stopping…$/);
   chrome.listener({action: 'tcaSetupProgress', done: true, cancelled: true, summary: '1 saved, 1 skipped, 8 not started'});
   assert.equal(ui.querySelector('.current').textContent, 'Cancelled: 1 saved, 1 skipped, 8 not started.');
   assert.equal(ui.querySelector('.stop').hidden, true);
@@ -1063,7 +1090,7 @@ test('form: the small box\'s ✕ cancels the run', async () => {
   ui.querySelector('.mini-stop').click();
   await tick();
   assert.equal(chrome.messages.at(-1).action, 'tcaSetupCancel');
-  assert.match(ui.querySelector('.mini .label').textContent, /Cancelling after this page/);
+  assert.match(ui.querySelector('.mini .label').textContent, /Stopping…/);
   assert.equal(ui.querySelector('.backdrop').hidden, true, 'cancelling from the small box doesn\'t reopen the full one');
   window.close();
 });
@@ -1272,19 +1299,101 @@ test('runner: a non-Percentage commission skips page 3 without touching it; a mi
   assert.match(r2.context.notified.message, /Commission groups: "Commission Amount" is empty on the record/);
 });
 
-test('runner: cancelling finishes the page being filled, then stops; the rest aren\'t started', async () => {
-  let listenersRef;
-  const r = runner((index, m) => {
-    if (m.action === 'tcaSetupFill' && index === 2) { listenersRef(); return new Promise(res => setTimeout(() => res({status: 'filled', message: 'Filled.'}), 30)); }
+test('runner: ✕ stops at once, partway through a page: the page is told to stop, and nothing more is sent or opened', async () => {
+  const r = fullRunner((index, m) => {
+    if (m.action === 'tcaSetupFill' && index === 2) { setTimeout(() => r.start({action: 'tcaSetupCancel'}), 5); return new Promise(() => {}); }   // never finishes
+    if (m.action === 'tcaSetupStop') return {ok: true, saved: false, saveStopped: false};
     return m.action === 'tcaSetupFill' ? {status: 'filled', message: 'Filled.'} : {ok: true};
   });
-  listenersRef = () => r.start({action: 'tcaSetupCancel'});
-  await r.start({action: 'tcaSetupRun', mid: '1', values: {...VALUES, platformOffer: 'Advanced'}, save: false});
-  for (let i = 0; i < 300 && !r.context.notified; i++) await tick(10);
-  assert.equal(r.created.length, 4, 'page 3 finished; only the next page had been opened ahead');
-  assert.match(r.context.notified.title, /cancelled/);
-  assert.match(r.context.notified.message, /2 filled \(not saved\), 1 skipped, 7 not started/);
+  await r.start({action: 'tcaSetupRun', mid: '1', values: {...VALUES, platformOffer: 'Advanced'}, save: true});
+  const from = Date.now();
+  const notified = await r.done();
+  assert.ok(Date.now() - from < 1500, 'didn\'t wait for the page');
+  assert.match(notified.title, /cancelled/);
+  assert.match(notified.message, /1 filled \(not saved\), 1 skipped, 1 need a look, 7 not started.*Commission groups: Stopped partway: this page wasn't saved\./);
+  assert.ok(r.created.length <= 4, 'nothing opened beyond the one page ahead');
+  const [messages, opened] = [r.full.length, r.created.length];
+  await tick(150);
+  assert.deepEqual([r.full.length, r.created.length], [messages, opened], 'nothing happens afterwards');
+  assert.equal(r.full.filter(m => m.action === 'tcaSetupStop').length, 1);
   assert.equal(r.context.usage.at(-1).reason, 'setup-cancelled');
+});
+
+test('runner: ✕ after Save was clicked says to check the page; ✕ while a page loads leaves it not started', async () => {
+  for (const [saveStopped, says] of [[false, /Stopped after Save was clicked, before it was checked/], [true, /Stopped partway: this page wasn't saved/]]) {
+    const r = fullRunner((index, m) => {
+      if (m.action === 'tcaSetupFill') { setTimeout(() => r.start({action: 'tcaSetupCancel'}), 20); return {status: 'saving', page: 'tracking'}; }
+      return m.action === 'tcaSetupStop' ? {ok: true, saved: false, saveStopped} : {ok: true};
+    });
+    r.context.TCASetupRunner.T.reloadStart = 100000;
+    await r.start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: true});
+    assert.match((await r.done()).message, says);
+    assert.ok(!r.full.some(m => m.action === 'tcaSetupVerify'));
+  }
+  const r = fullRunner(() => ({ok: true}));
+  r.context.TCASetupRunner.T.settle = 100000;
+  await r.start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: true});
+  await tick(20);
+  await r.start({action: 'tcaSetupCancel'});
+  assert.match((await r.done()).message, /^10 not started/);
+  assert.ok(!r.full.some(m => m.action === 'tcaSetupFill' || m.action === 'tcaSetupStop'));
+});
+
+test('runner: ✕ stops a retry, and only the run of the record it was clicked on; a new run then works', async () => {
+  let tries = 0;
+  const r = fullRunner((index, m) => {
+    if (m.action === 'tcaSetupFill') return index === 9 ? {status: 'saving', page: 'prejoin'} : {status: 'skipped', message: 'Skipped.'};
+    if (m.action === 'tcaSetupVerify') { if (++tries === 2) setTimeout(() => r.start({action: 'tcaSetupCancel'}), 10); return {status: 'failed', message: 'The page shows an error'}; }
+    return {ok: true};
+  });
+  r.context.TCASetupRunner.T.retryWait = 60;
+  await r.start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: true});
+  assert.match((await r.done()).title, /cancelled/);
+  assert.equal(tries, 2, 'not tried again');
+  await r.start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: true, only: [0]});
+  const again = await r.done();
+  assert.match(again.title, /done/);
+  assert.match(again.message, /1 skipped/);
+
+  const other = runner((index, m) => (m.action === 'tcaSetupFill' ? {status: 'filled', message: 'Filled.'} : {ok: true}));
+  await other.start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: false});
+  await other.start({action: 'tcaSetupCancel'}, 8);   // another record's tab
+  for (let i = 0; i < 300 && !other.context.notified; i++) await tick(10);
+  assert.match(other.context.notified.title, /done/);
+});
+
+test('page: stopped while filling, nothing more is typed or saved; a Save about to be clicked isn\'t; a new fill works', async () => {
+  const body = `<input id="MainWebsiteURL"><input id="GlobalClickThroughPage"><input id="ClickAppend"><input type="checkbox" id="AppendAWC">
+    <input type="checkbox" id="DeeplinkEnabled"><input type="checkbox" id="NoDomainDeeplink"><button id="save">Save</button>`;
+  const script = 'window.saved = 0; document.getElementById("save").addEventListener("click", () => { window.saved++; });';
+  const path = '/tracking-settings/us/awin/advertiser/123456/main-settings';
+
+  // while the page is still settling: nothing is typed at all
+  let w = awin(path, body, script);
+  let going = fill(w, VALUES, true);
+  await tick(5);
+  assert.deepEqual(plain(w.TCASetupFill.stopFill()), {ok: true, saved: false, saveStopped: false});
+  assert.equal((await going).status, 'cancelled');
+  assert.equal(w.document.getElementById('MainWebsiteURL').value, '');
+
+  // after Save was decided on, before its click
+  w = awin(path, body, script);
+  assert.equal((await fill(w, VALUES, true)).status, 'saving');
+  assert.deepEqual(plain(w.TCASetupFill.stopFill()), {ok: true, saved: false, saveStopped: true});
+  await tick(200);
+  assert.equal(w.saved, 0, 'Save not clicked');
+
+  // a fill straight after a stop waits for the stopped one, then works
+  w = awin(path, body, script);
+  going = fill(w, VALUES, true);
+  await tick(5);
+  w.TCASetupFill.stopFill();
+  const again = fill(w, VALUES, true);
+  assert.equal((await going).status, 'cancelled');
+  assert.equal((await again).status, 'saving');
+  await tick(200);
+  assert.equal(w.saved, 1);
+  assert.equal(w.TCASetupFill.stopFill().saved, true, 'too late: Save had been clicked');
 });
 
 test('manifest: the setup filler runs on ui.awin.com only, top frame, with no panel of its own', async () => {

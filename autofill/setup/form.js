@@ -769,8 +769,8 @@
   $('.close').addEventListener('click', hide);   // during a run: hides the dialog, the run carries on
   function cancelRun() {
     for (const b of ['.stop', '.mini-stop']) $(b).disabled = true;
-    $('.current').textContent = 'Cancelling: the page being filled is finished first…';
-    setMiniLabel('Cancelling after this page…');
+    $('.current').textContent = 'Stopping…';
+    setMiniLabel('Stopping…');
     ask({ action: 'tcaSetupCancel' });
   }
   $('.stop').addEventListener('click', cancelRun);

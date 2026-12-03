@@ -125,6 +125,7 @@ It also sets the record's **SingleView Setup** section: MasterTag Enabled and Ne
 ### New Implementation: what if a page goes wrong?
 - That page is marked **⚠ needs a look** and left open, unsaved, and the run carries on with the next page.
 - **Retry failed pages** redoes only the pages that didn't work.
+- The red **✕** stops the setup at once, even partway through a page.
 - If Awin signs you out during a run, the setup stops and offers **Sign in to Awin**.
 
 ### Internal Review: what does it check and fix?
