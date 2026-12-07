@@ -47,6 +47,8 @@
       <option value="consultation">Implementation Status already Consultation</option>
       <option value="no-path">No status path on the record</option>
       <option value="no-product">Signed Product empty</option>
+      <option value="latam">LATAM programme (Country of the program: Mexico)</option>
+      <option value="no-country">Country of the program empty</option>
     </select>
   </label>
 </div>
@@ -258,6 +260,10 @@
           h('div', { class: 'slds-form-element__label' }, h('span', { class: 'test-id__field-label', text: 'Signed Product' })),
           h('div', { class: 'slds-form-element__control' }, h('span', { class: 'test-id__field-value' },
             has('no-product') ? null : h('a', { href: '/lightning/r/Product2/01tMOCK/view', text: 'Fictional Retailer UK - Access' }))))),
+      h('records-record-layout-item', { 'field-label': 'Country of the program' },
+        h('div', { class: 'slds-form-element slds-form-element_readonly' },
+          h('div', { class: 'slds-form-element__label' }, h('span', { class: 'test-id__field-label', text: 'Country of the program' })),
+          h('div', { class: 'slds-form-element__control' }, h('span', { class: 'test-id__field-value', text: has('latam') ? 'Mexico' : has('no-country') ? '' : 'United Kingdom' })))),
       h('records-record-layout-item', { 'field-label': 'Assigned TC' },
         h('div', { class: 'slds-form-element slds-form-element_readonly' },
           h('div', { class: 'slds-form-element__label' }, h('span', { class: 'test-id__field-label', text: 'Assigned TC' })),

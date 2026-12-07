@@ -2,6 +2,13 @@
 
 What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
 
+**Setup: LATAM programmes (3.0.20, 7 December 2026)**
+- The setup box now has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America: Mexico, Central or South America (mainland only for now). You can tick or untick it before starting.
+- When it's ticked, a box for the **Advertiser cost** appears. It goes into page 3, Commission groups, next to Publisher Commission. If you leave it empty, page 3 is filled without it and the results say so.
+- **Account details** (page 6): **Enable Transaction Query Autovalidation** is unticked. The background check after saving makes sure it stayed unticked.
+- **Advertiser settings** (page 9): **Validation Period Days** is always **-1**, for every offer, Access included. The record's Auto validation period isn't needed.
+- The Chatter summary shows the Advertiser cost, the -1 and the autovalidation box.
+
 **Setup: ✕ stops at once, page 6 checked in the background (3.0.19, 3 December 2026)**
 - The red **✕** now stops the setup straight away, even partway through a page, instead of finishing that page first. Nothing more is typed, clicked or opened, and a Save that was about to be clicked isn't.
 - The page it stopped on is marked ⚠ and says whether Save had already been clicked. The rest are listed as not started. **Retry failed pages** picks up from there.

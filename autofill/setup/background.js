@@ -141,7 +141,7 @@
       await until(sleep(T.settle));
       result = { ...(await verify()), attempts: attempt };
       if (RECHECK_SAVED.has(filled.page) && (result.status !== 'saved'
-        || !(await until(ask(tabId, { action: 'tcaSetupRecheck', url }, stop))).saved)) {
+        || !(await until(ask(tabId, { action: 'tcaSetupRecheck', url, values }, stop))).saved)) {
         // Not clearly saved: open the page afresh (still in the background) and look. A retry starts from there.
         await until(reload(tabId, url));
         await until(sleep(T.settle));

@@ -28,6 +28,17 @@
   }
   const number = text => { const m = String(text).replace(',', '.').match(/-?\d+(\.\d+)?/); return m ? m[0] : ''; };
 
+  // LATAM (config.js): the record's "Country of the program", as Moonfill reads it. A country name
+  // (accents and case ignored, "Bolivia, Plurinational State of" too) or a two-letter code.
+  const plainName = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  function isLatam(country) {
+    const L = cfg.latam;
+    if (!L || !country) return false;
+    if (L.codes.includes(String(country).trim().toUpperCase())) return true;
+    const name = plainName(country);
+    return L.countries.map(plainName).some(c => name === c || name.startsWith(`${c},`) || name.startsWith(`${c} (`));
+  }
+
   // Everything the setup needs, from the record: { values, missing: [what's missing], core: bool }.
   // core: the Landing Page URL or Platform Offer is missing, so it can only run with the details
   // entered by hand. Other gaps only affect their own page.
@@ -52,7 +63,9 @@
     if (!type) missing.push(R.commissionType);
     else if (commission.commissionProblem) missing.push(R.commissionAmount);
     const validationDays = (field(R.validationPeriod).match(/\d+/) || [''])[0];
-    if (!validationDays) missing.push(R.validationPeriod);
+    const country = cfg.latam ? field(cfg.latam.countryLabel) : '';
+    const latam = isLatam(country);
+    if (!validationDays && !latam) missing.push(R.validationPeriod);   // LATAM: always -1, so not needed
 
     const values = {
       websiteUrl: site, landingPage: site, platformOffer, ...commission,
@@ -61,7 +74,7 @@
     };
     const note = commission.commissionSkip && type ? `Commission type is "${type}", so the commission group will be left for you (or enter it by hand).` : '';
     const signedProduct = field(cfg.signedProductLabel || 'Signed Product');   // names the tab group
-    return { values, missing, core, note, signedProduct };
+    return { values, missing, core, note, signedProduct, country, latam };
   }
 
   const ask = message => Promise.resolve().then(() => chrome.runtime.sendMessage(message)).then(a => a || { error: 'no answer' }, e => ({ error: e.message }));
@@ -170,11 +183,21 @@
   legend { font-weight: 600; padding: 0 4px; }
   form.manual label { display: grid; gap: 3px; font-weight: 600; }
   form.manual input, form.manual select { font: inherit; font-weight: 400; padding: 5px 7px; border: 1px solid #c9c9c9; border-radius: 4px; }
+  .latam { border: 1px solid #e5e5e5; border-radius: 6px; padding: 8px 12px; display: grid; gap: 6px; }
+  .latam .tick { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+  .latam .cost { display: grid; gap: 3px; font-weight: 600; }
+  .latam .cost input { font: inherit; font-weight: 400; padding: 5px 7px; border: 1px solid #c9c9c9; border-radius: 4px; }
   [hidden] { display: none !important; }
 </style>
 <div class="backdrop" hidden>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="tca-setup-title">
     <header id="tca-setup-title">🚀 New Implementation setup</header>
+    <div class="latam" hidden>
+      <label class="tick"><input type="checkbox" class="latam-tick"> LATAM programme</label>
+      <div class="note latam-why"></div>
+      <label class="cost" hidden>Advertiser cost (page 3, next to Publisher commission)<input class="latam-cost" type="text" inputmode="decimal" autocomplete="off"></label>
+      <div class="note latam-rules" hidden>LATAM: Advertiser cost goes on page 3 (left empty if you leave this blank), Enable Transaction Query Autovalidation is unticked on page 6, and Validation Period Days is -1 on page 9.</div>
+    </div>
     <div class="ask">
       <div class="muted mid"></div>
       <p>Everything is taken from the record. Save each page as it's filled?</p>
@@ -301,6 +324,13 @@
       ? `The record is missing details the setup needs:\n• ${record.missing.join('\n• ')}${record.core ? '\nThe setup can run with them entered by hand.' : '\nThe pages that need them will be flagged, or enter them by hand.'}`
       : record.note;
     $('.tabs-only').disabled = !mid || notCreatedYet(mid);
+    $('.latam').hidden = blocked.length > 0;
+    $('.latam-tick').checked = record.latam;
+    $('.latam-cost').value = '';
+    $('.latam-why').textContent = record.country
+      ? `Country of the program: ${record.country}${record.latam ? ' (LATAM)' : ''}.`
+      : 'Country of the program is empty on the record: tick this for a LATAM programme.';
+    showLatam();
     $('.session').hidden = blocked.length > 0;
     updateButtons();
     $('.backdrop').hidden = false;
@@ -320,6 +350,19 @@
     if (!blocked.length) await checkSession();
   }
 
+  // The Advertiser cost box and the LATAM rules show only while LATAM programme is ticked.
+  function showLatam() {
+    const on = $('.latam-tick').checked;
+    $('.latam .cost').hidden = !on;
+    $('.latam-rules').hidden = !on;
+  }
+  // What the LATAM block adds to the run's values.
+  function latamValues() {
+    if (!$('.latam-tick').checked) return { latam: false, advertiserCost: '' };
+    const cost = String($('.latam-cost').value).trim();
+    return { latam: true, advertiserCost: number(cost) || cost };
+  }
+
   async function start(save, values = record.values) {
     if (blocked.length || session === false) return;
     for (const b of ['.run', '.fill-only', '.manual-run', '.manual-fill']) $(b).disabled = true;
@@ -334,10 +377,12 @@
     if (shopping) await shopping;   // the Website URL may change for Shopify stores, and Access's query string
     // Details entered by hand for the same site keep the site check's platform result.
     if (values !== record.values && values.landingPage === record.values.landingPage && 'ecommerce' in record.values) values = { ...values, ecommerce: record.values.ecommerce };
+    values = { ...values, ...latamValues() };
     const group = record.signedProduct || '';
     const answer = await ask({ action: 'tcaSetupRun', mid, values, save, group });
     if (!answer.ok) { $(manualForm().hidden ? '.error' : '.manual-error').textContent = `The setup couldn't start: ${answer.error}`; updateButtons(); return; }
     manualForm().hidden = true;
+    $('.latam').hidden = true;
     results.length = 0;
     svResult = null;
     statusResult = null;
@@ -577,6 +622,7 @@
   let pending = new Set();   // pages of the current run without a result yet
   const COMMISSION = 2;
   const ADVERTISER = 8;
+  const ACCOUNT = 5;   // Account details (page 6)
   const SESSION_FRESH = 60000;   // a sign-in check older than this is done again before a run
 
   function counts() {
@@ -605,12 +651,14 @@
   function commissionLine(v) {
     if (v.commissionSkip) return `not set automatically (${short(v.commissionSkip.replace(/: set the commission group by hand$/i, ''))})`;
     if (v.commissionProblem) return `not set (${short(v.commissionProblem.replace(/, so the commission group wasn't set\.?$/i, ''))})`;
-    return outcome(COMMISSION, `${v.transactionType}, ${v.commissionType}, ${v.publisherCommission}${v.commissionType === 'Percentage' ? '%' : ''}`);
+    const cost = !v.latam ? '' : v.advertiserCost ? `, advertiser cost ${v.advertiserCost}` : ', no advertiser cost entered';
+    return outcome(COMMISSION, `${v.transactionType}, ${v.commissionType}, ${v.publisherCommission}${v.commissionType === 'Percentage' ? '%' : ''}${cost}`);
   }
   function validationLine(v) {
     const r = results[ADVERTISER];
     const kept = r && /already set \(([^)]*)\)/i.exec(`${r.note || ''} ${r.message || ''}`);
     if (kept) return `${kept[1]} days (already set, kept)`;
+    if (v.latam) return outcome(ADVERTISER, `${cfg.latam.validationDays} (LATAM programme)`);
     if (!/^\d+$/.test(String(v.validationDays))) return 'not set (Auto validation period is empty on the record)';
     // The Internal Review reads these lines back (autofill/review/lib/checks.js parseSetupNote): keep the forms.
     return outcome(ADVERTISER, v.platformOffer === 'Access' ? `${+v.validationDays + 7} days (${v.validationDays} + 7 for Access)`
@@ -629,6 +677,7 @@
       '',
       `Default commission group: ${commissionLine(v)}`,
       `Validation period: ${validationLine(v)}`,
+      v.latam && `LATAM programme: Transaction Query Autovalidation ${outcome(ACCOUNT, 'unticked')}.`,
       '',
       `Pages: ${summaryLine(c)}${update.signedOut ? ' (Awin signed out during the setup)' : update.cancelled ? ' (cancelled)' : ''}.`,
       look.length && `Needs a look: ${look.map(i => `${PAGES[i]} (${short(results[i].message)})`).join('; ')}.`,
@@ -734,11 +783,12 @@
 
   function manualValues() {
     const names = ['websiteUrl', 'landingPage', 'platformOffer', 'transactionType', 'commissionType', 'publisherCommission', 'approval', 'validationDays'];
+    const latam = $('.latam-tick').checked;   // LATAM: Validation Period Days is always -1, so it isn't needed
     const v = Object.fromEntries(names.map(name => [name, String(manualField(name).value).trim()]));
-    const empty = names.filter(name => !v[name]).map(name => manualField(name).closest('label').firstChild.textContent.trim());
+    const empty = names.filter(name => !v[name] && !(latam && name === 'validationDays')).map(name => manualField(name).closest('label').firstChild.textContent.trim());
     if (empty.length) throw new Error(`Please fill in: ${empty.join(', ')}.`);
     for (const name of ['websiteUrl', 'landingPage']) if (!/^https?:\/\/[^\s/]+\.[^\s]+$/i.test(v[name])) throw new Error(`${name === 'websiteUrl' ? 'Website URL' : 'Landing Page'} must be a full web address starting with https://.`);
-    if (!/^\d+$/.test(v.validationDays) || +v.validationDays < 1) throw new Error('Validation Period Days must be a whole number of days.');
+    if (!(latam && !v.validationDays) && (!/^\d+$/.test(v.validationDays) || +v.validationDays < 1)) throw new Error('Validation Period Days must be a whole number of days.');
     v.publisherCommission = number(v.publisherCommission) || v.publisherCommission;
     return { ...v, assignedTc: record.values.assignedTc };
   }
@@ -749,6 +799,7 @@
     start(save, v);
   }
   $('.manual-open').addEventListener('click', openManual);
+  $('.latam-tick').addEventListener('change', showLatam);
   $('.back').addEventListener('click', () => { manualForm().hidden = true; $('.ask').hidden = false; });
   $('.manual-run').addEventListener('click', () => startManual(true));
   $('.manual-fill').addEventListener('click', () => startManual(false));

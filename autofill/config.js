@@ -79,6 +79,22 @@ globalThis.TCA_CONFIG = {
   // The 🚀 setup names its tab group after the record's Signed Product ("<MID> setup" if it's empty).
   signedProductLabel: 'Signed Product',
 
+  // LATAM programmes: anything south of the USA, Mexico included; mainland only for now (the user's rule,
+  // 2026-12-07; a full country list is to come). The 🚀 setup reads the record's "Country of the program"
+  // (the field Moonfill reads) and ticks "LATAM programme" in its box to match; the TC can change it.
+  // For LATAM: page 3 also gets the Advertiser cost typed in the box, page 6 has Enable Transaction
+  // Query Autovalidation unticked, and page 9's Validation Period Days is always -1.
+  latam: {
+    countryLabel: 'Country of the program',
+    countries: ['Mexico', 'Guatemala', 'Belize', 'El Salvador', 'Honduras', 'Nicaragua', 'Costa Rica', 'Panama',
+      'Colombia', 'Venezuela', 'Ecuador', 'Peru', 'Bolivia', 'Brazil', 'Brasil', 'Paraguay', 'Chile', 'Argentina',
+      'Uruguay', 'Guyana', 'Suriname', 'French Guiana'],
+    codes: ['MX', 'GT', 'BZ', 'SV', 'HN', 'NI', 'CR', 'PA', 'CO', 'VE', 'EC', 'PE', 'BO', 'BR', 'PY', 'CL', 'AR', 'UY', 'GY', 'SR', 'GF'],
+    advertiserCostHeading: 'Advertiser Cost',                        // page 3, to the right of Publisher Commission
+    autovalidationLabel: 'Enable Transaction Query Autovalidation',  // page 6: always unticked
+    validationDays: '-1'                                             // page 9: always
+  },
+
   // After Run and save, the 🚀 setup moves the record's Implementation Status on, as the TC would:
   // on the status path at the top of the record, click the "to" step, then "Mark as Current …".
   // Only from the "from" status, so a record that's further along is never moved back.

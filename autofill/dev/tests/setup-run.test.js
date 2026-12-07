@@ -213,8 +213,9 @@ test('plugin store: a single-line text box in the plugin menu takes the code, an
 // is clicked, a row of six boxes: three left alone, then Transaction Type, Commission Type, Publisher Commission.
 const box = (kind, options = []) => kind === 'text' ? '<input type="text">'
   : `<div class="ng-select" tabindex="0"><div class="ng-value">Choose</div></div><ul class="ng-dropdown" hidden>${options.map(o => `<li role="option" class="ng-option">${o}</li>`).join('')}</ul>`;
-function commissionPage({headings = ['Name', 'Description', 'Group code', 'Transaction Type', 'Commission Type', 'Publisher Commission'], add = '<button type="button" id="add">Add Default Commission Group</button>', transaction = ['Sale', 'Lead'], grid = false} = {}) {
+function commissionPage({headings = ['Name', 'Description', 'Group code', 'Transaction Type', 'Commission Type', 'Publisher Commission'], add = '<button type="button" id="add">Add Default Commission Group</button>', transaction = ['Sale', 'Lead'], grid = false, cost = null} = {}) {
   const cells = [box('text'), box('text'), box('text'), box('select', transaction), box('select', ['Fixed', 'Percentage']), box('text')];
+  if (cost !== null) { headings = [...headings, cost]; cells.push(box('text')); }   // LATAM's Advertiser cost, right of Publisher Commission
   const table = grid
     ? `<div role="grid"><div role="row">${headings.map(h => `<div role="columnheader">${h}</div>`).join('')}</div><div role="row" id="new" hidden>${cells.map(c => `<div role="gridcell">${c}</div>`).join('')}</div></div>`
     : `<table><thead><tr>${headings.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody><tr id="new" hidden>${cells.map(c => `<td>${c}</td>`).join('')}</tr></tbody></table>`;
@@ -411,8 +412,9 @@ test('after Save, an error on the page is reported as failed', async () => {
 // An ag-Grid like Awin's commission groups: headings with col-ids; cells only become editable after
 // "Edit Commission Groups", and then open an editor on double-click: a popup list for the two
 // dropdown columns, an inline box for Publisher Commission (Enter commits).
-function agGridPage({add = false, rows = 1, commitKey = 'Enter', till = false} = {}) {
+function agGridPage({add = false, rows = 1, commitKey = 'Enter', till = false, cost = false} = {}) {
   const cols = [['name', 'Name'], ['desc', 'Description'], ['code', 'Group code'], ['txn', 'Transaction Type'], ['type', 'Commission Type'], ['rate', 'Publisher Commission']];
+  if (cost) cols.push(['cost', 'Advertiser Cost']);
   const row = i => `<div class="ag-row" role="row" row-index="${i}">${cols.map(([id], c) => `<div class="ag-cell" role="gridcell" col-id="${id}" aria-colindex="${c + 1}">${id === 'name' ? 'Default' : ''}</div>`).join('')}</div>`;
   return awin('/commission-manager/us/awin/merchant/123456/commission-groups', `
     ${add ? '<button type="button" class="btn btn-add" id="add">Add Default Commission Group</button>' : '<button type="button" class="btn btn-add" id="edit">Edit Commission Groups</button>'}
@@ -430,7 +432,7 @@ function agGridPage({add = false, rows = 1, commitKey = 'Enter', till = false} =
        cell.classList.add('ag-cell-popup-editing');
        document.body.insertAdjacentHTML('beforeend', '<div class="ag-popup-editor">' + options[id].map(o => '<div class="ag-list-item">' + o + '</div>').join('') + '</div>');
        document.querySelector('.ag-popup-editor').addEventListener('click', ev => { const item = ev.target.closest('.ag-list-item'); if (!item) return; cell.textContent = item.textContent; cell.classList.remove('ag-cell-popup-editing'); ev.currentTarget.remove(); });
-     } else if (id === 'rate') {
+     } else if (id === 'rate' || id === 'cost') {
        cell.classList.add('ag-cell-inline-editing'); cell.innerHTML = '<input type="text" class="ag-input-field-input">';
        // Awin's box fills in from the right like a till: the digits typed, divided by 100, as a percentage.
        if (${till}) cell.querySelector('input').addEventListener('input', ev => { const d = ev.target.value.replace(/\D/g, ''); ev.target.value = d ? (d / 100).toFixed(2) + '%' : ''; });
@@ -743,7 +745,7 @@ test('form: 🚀 reads everything from the record and only asks about saving (Mo
   assert.deepEqual([...ui.querySelectorAll('.ask .row button')].map(b => b.textContent), ['Just open the tabs', 'Cancel', 'Fill only', 'Run and save']);
   assert.equal(ui.querySelector('.session-text').textContent, 'Signed in to Awin ✓');
   assert.equal(ui.querySelector('.run').disabled, false);
-  assert.deepEqual(plain(window.TCASetupForm.readRecord()), {missing: [], core: false, note: '', signedProduct: 'Fictional Retailer UK - Access', values: {
+  assert.deepEqual(plain(window.TCASetupForm.readRecord()), {missing: [], core: false, note: '', signedProduct: 'Fictional Retailer UK - Access', country: 'United Kingdom', latam: false, values: {
     websiteUrl: 'https://shop.example.com/', landingPage: 'https://shop.example.com/', platformOffer: 'Access',
     transactionType: 'Sale', commissionType: 'Percentage', publisherCommission: '5',
     approval: 'Manual Approval', validationDays: '30', assignedTc: 'Alex Mock-Person'}});
@@ -958,12 +960,13 @@ test('form: the hidden guy peeks over the small box\'s bar about one run in 20, 
   usual.window.close();
 });
 
-async function chatterRun({save = true, scenario = 'success', updates, done = {summary: '3 saved, 2 skipped, 5 not started', needsLook: 0}, hidden = false} = {}) {
+async function chatterRun({save = true, scenario = 'success', updates, done = {summary: '3 saved, 2 skipped, 5 not started', needsLook: 0}, hidden = false, cost = ''} = {}) {
   const chrome = fakeChrome();
   const window = await record(chrome, scenario);
   if (hidden) Object.defineProperty(window.document, 'visibilityState', {value: 'hidden', configurable: true});
   await window.TCASetupForm.open();
   const ui = formRoot(window);
+  ui.querySelector('.latam-cost').value = cost;
   ui.querySelector(save ? '.run' : '.fill-only').click();
   await tick(30);
   for (const u of updates || [
@@ -1654,4 +1657,185 @@ test('form: the Chatter note is what the Internal Review reads as its source of 
   assert.equal(note.mid, '123456');
   assert.deepEqual(C.missingInputs(note.inputs), [], 'the note alone is enough to start a review');
   window.close();
+});
+
+// ---------- LATAM programmes (2026-12-07) ----------
+
+const LATAM_VALUES = {...VALUES, latam: true, advertiserCost: '2.5'};
+
+test('LATAM, commission groups: the Advertiser cost goes in the box right of Publisher Commission, by heading or by position', async () => {
+  let w = commissionPage({cost: 'Advertiser Cost'});
+  let result = await fill(w, LATAM_VALUES);
+  assert.equal(result.status, 'filled', result.message);
+  assert.deepEqual(rowValues(w), ['', '', '', '7.5', '2.5', 'Sale', 'Percentage']);
+
+  w = commissionPage({cost: 'Cost', headings: ['A', 'B', 'C', 'Type', 'Kind', 'Rate'], grid: true});
+  result = await fill(w, LATAM_VALUES);
+  assert.equal(result.status, 'filled', result.message);
+  assert.deepEqual(rowValues(w), ['', '', '', '7.5', '2.5', 'Sale', 'Percentage'], 'by position: the box after Publisher Commission');
+
+  w = commissionPage({cost: 'Advertiser Cost'});
+  result = await fill(w, VALUES);
+  assert.deepEqual(rowValues(w), ['', '', '', '7.5', '', 'Sale', 'Percentage'], 'not LATAM: left alone');
+});
+
+test('LATAM, commission groups: with no Advertiser cost entered, the page is filled without it and the result says so', async () => {
+  const w = commissionPage({cost: 'Advertiser Cost'});
+  const result = await fill(w, {...LATAM_VALUES, advertiserCost: ''});
+  assert.equal(result.status, 'filled', result.message);
+  assert.deepEqual(rowValues(w), ['', '', '', '7.5', '', 'Sale', 'Percentage']);
+  assert.match(result.message, /no Advertiser cost was entered/);
+});
+
+test('LATAM, commission groups (ag-Grid): the Advertiser Cost cell is filled too', async () => {
+  const w = agGridPage({cost: true});
+  const result = await fill(w, LATAM_VALUES);
+  assert.equal(result.status, 'filled', result.message);
+  assert.deepEqual(agValues(w), ['Sale', 'Percentage', '7.50%']);
+  assert.equal(w.document.querySelector('.ag-row .ag-cell[col-id="cost"]').textContent, '2.50%');
+  assert.match(result.message, /Advertiser cost set to "2\.5"/);
+});
+
+const accountPage = ({auto = true, label = 'Enable Transaction Query Autovalidation'} = {}) => awin('/provider/merchant-settings/123456/account-details/network/awin', `
+  <input type="checkbox" id="ipTrackingEnabled"><input type="checkbox" id="referer_truncation_isDomainIncludeInvalid">
+  <label for="tqa">${label}</label><input type="checkbox" id="tqa" ${auto ? 'checked' : ''}>
+  <button id="tracking-masterdata-submit">Save</button>`);
+
+test('LATAM, account details: Enable Transaction Query Autovalidation is unticked; other programmes leave it alone', async () => {
+  let w = accountPage();
+  let result = await fill(w, LATAM_VALUES);
+  assert.equal(result.status, 'filled', result.message);
+  assert.deepEqual(['ipTrackingEnabled', 'referer_truncation_isDomainIncludeInvalid', 'tqa'].map(id => w.document.getElementById(id).checked), [true, true, false]);
+  assert.equal((await w.TCASetupFill.verifyPage(LATAM_VALUES)).status, 'saved');
+
+  w = accountPage();
+  await fill(w, VALUES);
+  assert.equal(w.document.getElementById('tqa').checked, true, 'not LATAM: left ticked');
+
+  w = accountPage({auto: false});
+  assert.equal((await fill(w, LATAM_VALUES)).status, 'filled', 'already unticked is fine');
+
+  w = accountPage({label: 'Something else'});
+  result = await fill(w, LATAM_VALUES);
+  assert.equal(result.status, 'failed');
+  assert.match(result.message, /Enable Transaction Query Autovalidation" not found/);
+});
+
+test('LATAM, account details: the background check also needs Transaction Query Autovalidation saved unticked', async () => {
+  const w = accountPage();
+  const page = auto => `<input type="checkbox" id="ipTrackingEnabled" checked><input type="checkbox" id="referer_truncation_isDomainIncludeInvalid" checked>
+    <label for="x9">Enable Transaction Query Autovalidation</label><input type="checkbox" id="x9" ${auto ? 'checked' : ''}>`;
+  const says = async (text, values) => { w.fetch = async () => ({ok: true, text: async () => text}); return (await w.TCASetupFill.recheck('https://ui.awin.com/x', values)).saved; };
+  assert.equal(await says(page(false), LATAM_VALUES), true);
+  assert.equal(await says(page(true), LATAM_VALUES), false, 'still ticked once saved');
+  assert.equal(await says(page(true), VALUES), true, 'not LATAM: not looked at');
+});
+
+test('LATAM, advertiser settings: Validation Period Days is always -1, Access or not, whatever was there', async () => {
+  for (const [offer, was] of [['Advanced', '45'], ['Access', '60'], ['Access', ''], ['Accelerate', '-1']]) {
+    const values = {...LATAM_VALUES, platformOffer: offer, approval: 'Manual Approval', validationDays: '30'};
+    const w = advertiserPage(was);
+    const result = await fill(w, values);
+    assert.equal(result.status, 'filled', result.message);
+    assert.deepEqual([w.document.getElementById('a1').value, w.document.getElementById('d1').value], ['0', '-1'], `${offer}, was "${was}"`);
+    assert.equal((await w.TCASetupFill.verifyPage(values)).status, 'saved');
+  }
+  const w = advertiserPage('-1');
+  await fill(w, {...LATAM_VALUES, validationDays: ''});
+  assert.equal(w.document.getElementById('d1').value, '-1', 'no Auto validation period needed');
+});
+
+test('LATAM, form: a Mexican programme is ticked as LATAM, its Advertiser cost box shows, and both go to the run', async () => {
+  const chrome = fakeChrome();
+  const window = await record(chrome, 'latam');
+  await window.TCASetupForm.open();
+  const ui = formRoot(window);
+  assert.equal(ui.querySelector('.latam').hidden, false);
+  assert.equal(ui.querySelector('.latam-tick').checked, true);
+  assert.equal(ui.querySelector('.latam-why').textContent, 'Country of the program: Mexico (LATAM).');
+  assert.equal(ui.querySelector('.latam .cost').hidden, false);
+  assert.equal(ui.querySelector('.latam-rules').hidden, false);
+  ui.querySelector('.latam-cost').value = '2,5';
+  ui.querySelector('.run').click();
+  await tick(30);
+  const run = chrome.messages.find(m => m.action === 'tcaSetupRun');
+  assert.equal(run.values.latam, true);
+  assert.equal(run.values.advertiserCost, '2.5');
+  assert.equal(ui.querySelector('.latam').hidden, true, 'hidden once the run starts');
+});
+
+test('LATAM, form: other countries aren\'t ticked; the tick box can be changed either way before starting', async () => {
+  let chrome = fakeChrome();
+  let window = await record(chrome);
+  await window.TCASetupForm.open();
+  let ui = formRoot(window);
+  assert.equal(ui.querySelector('.latam-tick').checked, false);
+  assert.equal(ui.querySelector('.latam-why').textContent, 'Country of the program: United Kingdom.');
+  assert.equal(ui.querySelector('.latam .cost').hidden, true);
+  const tickIt = ui.querySelector('.latam-tick');
+  tickIt.checked = true;
+  tickIt.dispatchEvent(new window.Event('change'));
+  assert.equal(ui.querySelector('.latam .cost').hidden, false);
+  ui.querySelector('.run').click();
+  await tick(30);
+  let run = chrome.messages.find(m => m.action === 'tcaSetupRun');
+  assert.deepEqual([run.values.latam, run.values.advertiserCost], [true, ''], 'LATAM with no cost entered');
+
+  chrome = fakeChrome();
+  window = await record(chrome, 'latam');
+  await window.TCASetupForm.open();
+  ui = formRoot(window);
+  ui.querySelector('.latam-cost').value = '3';
+  ui.querySelector('.latam-tick').checked = false;
+  ui.querySelector('.latam-tick').dispatchEvent(new window.Event('change'));
+  ui.querySelector('.run').click();
+  await tick(30);
+  run = chrome.messages.find(m => m.action === 'tcaSetupRun');
+  assert.deepEqual([run.values.latam, run.values.advertiserCost], [false, ''], 'unticked: not LATAM, cost dropped');
+
+  window = await record(fakeChrome(), 'no-country');
+  await window.TCASetupForm.open();
+  assert.match(formRoot(window).querySelector('.latam-why').textContent, /Country of the program is empty/);
+});
+
+test('LATAM, form: the country is read as Moonfill reads it: names with or without accents, long forms, or codes; mainland only', async () => {
+  const window = await record(fakeChrome());
+  const label = [...window.document.querySelectorAll('.test-id__field-label')].find(l => l.textContent === 'Country of the program');
+  const value = label.closest('records-record-layout-item').querySelector('.test-id__field-value');
+  const latam = country => { value.textContent = country; return window.TCASetupForm.readRecord().latam; };
+  for (const yes of ['Mexico', 'México', 'brazil', 'Brasil', 'Bolivia, Plurinational State of', 'Venezuela (Bolivarian Republic of)', 'Costa Rica', 'Perú', 'AR', 'French Guiana'])
+    assert.equal(latam(yes), true, yes);
+  for (const no of ['United States', 'Jamaica', 'Dominican Republic', 'Puerto Rico', 'Spain', 'Portugal', 'New Mexico Trading', ''])
+    assert.equal(latam(no), false, no);
+});
+
+test('LATAM, form: Auto validation period isn\'t needed from the record (it\'s always -1)', async () => {
+  const window = await record(fakeChrome(), 'latam');
+  const label = [...window.document.querySelectorAll('.test-id__field-label')].find(l => l.textContent === 'Auto validation period');
+  label.closest('records-record-layout-item').querySelector('.test-id__field-value').textContent = '';
+  assert.deepEqual(plain(window.TCASetupForm.readRecord().missing), []);
+});
+
+test('LATAM, form: the Chatter summary gives the Advertiser cost, -1 and the autovalidation box; the Internal Review reads -1', async () => {
+  const {createRequire} = await import('node:module');
+  const require = createRequire(import.meta.url);
+  require('../../review/lib/fields.js');
+  const C = require('../../review/lib/checks.js');
+  const {window, posts} = await chatterRun({scenario: 'latam', cost: '2.5', updates: [
+    {index: 2, status: 'saved', message: 'Saved and checked.'},
+    {index: 5, status: 'saved', message: 'Saved and checked.'},
+    {index: 8, status: 'saved', message: 'Saved and checked.'}
+  ]});
+  const text = posts()[0].text;
+  assert.match(text, /\nDefault commission group: Sale, Percentage, 5%, advertiser cost 2\.5\n/);
+  assert.match(text, /\nValidation period: -1 \(LATAM programme\)\n/);
+  assert.match(text, /\nLATAM programme: Transaction Query Autovalidation unticked\.\n/);
+  const note = C.parseSetupNote(text);
+  assert.equal(note.inputs.validationTarget, -1);
+  assert.equal(note.inputs.commissionValue, '5');
+  window.close();
+
+  const empty = await chatterRun({scenario: 'latam', updates: [{index: 2, status: 'saved', message: 'Saved and checked.'}]});
+  assert.match(empty.posts()[0].text, /\nDefault commission group: Sale, Percentage, 5%, no advertiser cost entered\n/);
+  empty.window.close();
 });

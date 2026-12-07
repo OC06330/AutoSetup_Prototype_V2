@@ -133,6 +133,14 @@ You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**
 | Advertiser settings | Manual Approval, Validation Period Days |
 | Pre-join publishers | Publishers 45628 and 111, retried up to 5 times if the page shows an error |
 
+**LATAM programmes.** The setup box has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America (Mexico, Central or South America; mainland only for now), and you can change it before starting. When it's ticked, the setup does three extra things:
+
+| Page | LATAM only |
+|---|---|
+| Commission groups (page 3) | The **Advertiser cost** you type in the setup box goes in the box next to Publisher Commission. Left empty, the page is filled without it and the results say so |
+| Account details (page 6) | **Enable Transaction Query Autovalidation** is unticked |
+| Advertiser settings (page 9) | **Validation Period Days** is always **-1**, Access included. The record's Auto validation period isn't needed |
+
 **Signed out during a run.** If a page lands on Awin's sign-in instead, it's marked ⚠ and the box offers **Sign in to Awin**, which brings that tab to the front so you can sign in there. If Awin has signed you out altogether, the setup stops rather than failing every page after it. Either way, **Retry failed pages** then redoes only the pages that didn't work (and those not started), in their own tabs, after checking you're signed in again.
 
 Each tab is marked ✓ saved, ✎ filled, ⏭ skipped or ⚠ needs a look. **Details** under the progress bar lists each page's result, and **Copy results** copies it. A MID of 0 (advertiser not created in Awin yet) can't be run. **Just open the tabs** opens the pages without filling anything, as before.
@@ -151,7 +159,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.19 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.20 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -316,6 +324,13 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**Setup: LATAM programmes (3.0.20, 7 December 2026)**
+- The setup box now has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America: Mexico, Central or South America (mainland only for now). You can tick or untick it before starting.
+- When it's ticked, a box for the **Advertiser cost** appears. It goes into page 3, Commission groups, next to Publisher Commission. If you leave it empty, page 3 is filled without it and the results say so.
+- **Account details** (page 6): **Enable Transaction Query Autovalidation** is unticked. The background check after saving makes sure it stayed unticked.
+- **Advertiser settings** (page 9): **Validation Period Days** is always **-1**, for every offer, Access included. The record's Auto validation period isn't needed.
+- The Chatter summary shows the Advertiser cost, the -1 and the autovalidation box.
 
 **Setup: ✕ stops at once, page 6 checked in the background (3.0.19, 3 December 2026)**
 - The red **✕** now stops the setup straight away, even partway through a page, instead of finishing that page first. Nothing more is typed, clicked or opened, and a Save that was about to be clicked isn't.

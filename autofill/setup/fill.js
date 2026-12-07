@@ -2,7 +2,7 @@
 // setup form, then saves it. Driven by the background script, one page at a time:
 //   { action: 'tcaSetupFill', values, save }  →  { status: 'skipped' | 'filled' | 'saving' | 'failed', message }
 //   { action: 'tcaSetupVerify', values }       →  { status: 'saved' | 'unconfirmed' | 'failed', message }
-//   { action: 'tcaSetupRecheck', url }  →  { saved }: what Awin now has saved, read without touching the tab
+//   { action: 'tcaSetupRecheck', url, values }  →  { saved }: what Awin now has saved, read without touching the tab
 //   { action: 'tcaSetupStop' }  →  { ok, saved, saveStopped }: stops filling at once (the ✕). saved: Save had
 //   already been clicked; saveStopped: it was about to be, and wasn't.
 // Fields are found by their id where the page check showed a stable one, otherwise by their visible
@@ -36,6 +36,8 @@
 
   // Timings (ms). quiet: how long the page must stop changing before it counts as loaded.
   const T = { quiet: 1200, quietMax: 15000, recheck: 1500, recheckFetch: 10000 };
+  // LATAM programmes (config.js): the extra steps on pages 3, 6 and 9. values.latam says if it's one.
+  const LATAM = (root.TCA_CONFIG && root.TCA_CONFIG.latam) || { advertiserCostHeading: 'Advertiser Cost', autovalidationLabel: 'Enable Transaction Query Autovalidation', validationDays: '-1' };
 
   // Waits until the page has stopped changing (its data has arrived and been drawn), or quietMax.
   function settled() {
@@ -206,6 +208,12 @@
     if (!el.checked) clickLikeUser(el);
     if (!el.checked) fail(`"${name}" didn't stay ticked.`);
   }
+  function ensureUnchecked(el, name) {
+    if (!el) fail(`"${name}" not found on the page.`);
+    if (el.checked && el.disabled) fail(`"${name}" can't be changed.`);
+    if (el.checked) clickLikeUser(el);
+    if (el.checked) fail(`"${name}" didn't stay unticked.`);
+  }
 
   // A radio button whose label starts with the option's text.
   function chooseRadio(groupName, option) {
@@ -315,15 +323,17 @@
     const table = closest(row, 'table, [role="grid"], [role="table"], .ag-root');
     const heads = table ? all(table, 'th, [role="columnheader"], .ag-header-cell').filter(visible) : [];
     const rowCells = all(row, CELL).filter(c => closest(c.parentElement, ROW) === row || c.parentElement === row).filter(visible);
-    const byHeading = ['Transaction Type', 'Commission Type', 'Publisher Commission'].map(text => {
+    const byHeading = ['Transaction Type', 'Commission Type', 'Publisher Commission', LATAM.advertiserCostHeading].map(text => {
       const i = heads.findIndex(h => same(cleanText(h, NOISE), text));
       const cell = i >= 0 && heads.length === rowCells.length ? rowCells[i] : null;
       return cell && cells.find(c => c.cell === cell);
     });
-    const picked = byHeading.every(Boolean) ? byHeading : cells.slice(3, 6);
-    const [t, c, p] = picked.map(x => x && x.el);
-    const rate = p && (p.matches('input, textarea, [contenteditable="true"]') ? p : all(p.parentElement, 'input:not([type="hidden"])')[0]);
-    return [t, c, rate];
+    const picked = byHeading.slice(0, 3).every(Boolean) ? byHeading.slice(0, 3) : cells.slice(3, 6);
+    // Advertiser cost (LATAM): by its heading, otherwise the box just right of Publisher Commission.
+    picked.push(byHeading[3] || (picked[2] && cells[cells.indexOf(picked[2]) + 1]));
+    const textBox = x => x && (x.matches('input, textarea, [contenteditable="true"]') ? x : all(x.parentElement, 'input:not([type="hidden"])')[0]);
+    const [t, c, p, cost] = picked.map(x => x && x.el);
+    return [t, c, textBox(p), textBox(cost)];
   }
 
   // What page 3 looks like, for the run's results when it fails: structure only, no values.
@@ -373,6 +383,14 @@
     });
     if (ids.every(Boolean)) return ids;
     return agCells(index).slice(3, 6).map(c => c.getAttribute('col-id'));
+  }
+  // Advertiser cost (LATAM): by its heading, otherwise the column just right of Publisher Commission.
+  function agCostColumn(index, rateId) {
+    const head = shown('.ag-header-cell[col-id]').find(h => same(cleanText(h.querySelector('.ag-header-cell-text') || h, NOISE), LATAM.advertiserCostHeading));
+    if (head) return head.getAttribute('col-id');
+    const cells = agCells(index);
+    const next = cells[cells.findIndex(c => c.getAttribute('col-id') === rateId) + 1];
+    return next ? next.getAttribute('col-id') : null;
   }
   const agCell = (index, colId) => shown(`.ag-row[row-index="${index}"] .ag-cell[col-id="${colId}"]`)[0] || null;
   // The editor that opened for a cell: inside it, or in a popup.
@@ -508,12 +526,19 @@
     changed += await agEdit(index, columns[0], v.transactionType, 'Transaction Type');
     changed += await agEdit(index, columns[1], v.commissionType, 'Commission Type');
     changed += await agEdit(index, columns[2], v.publisherCommission, 'Publisher commission');
+    if (v.latam && v.advertiserCost) {
+      const costId = agCostColumn(index, columns[2]);
+      if (!costId) fail('The "Advertiser cost" column wasn\'t found in the commission table (LATAM programme).');
+      changed += await agEdit(index, costId, v.advertiserCost, 'Advertiser cost');
+    }
     // Nothing to change means nothing to save (Save stays greyed out): that's not a failure.
     if (!changed) return { status: 'skipped', message: 'Already set to these values: nothing to save.' };
     // Give the page a moment to register the edits before Save (clicking away would undo an edit).
     await sleep(800);
-    return { note: commissionLog.filter(l => / set to /.test(l)).join(', ') + '.' };
+    return { note: [commissionLog.filter(l => / set to /.test(l)).join(', ') + '.', noCost(v)].filter(Boolean).join(' ') };
   }
+  // LATAM with no Advertiser cost entered in the setup box: page 3 is filled without it (the user's choice).
+  const noCost = v => (v.latam && !v.advertiserCost ? 'LATAM: no Advertiser cost was entered, so it was left empty: fill it in by hand.' : '');
 
   let pluginScope = null;   // the plugin menu, once open
 
@@ -521,6 +546,9 @@
   // Access: the contract's days + 7. Otherwise the contract's days, except 0 days, which Awin takes as -1
   // (the user's rule, 2026-11-19, the same as the Internal Review's).
   const advertiserDays = v => String(v.platformOffer === 'Access' ? +v.validationDays + 7 : +v.validationDays === 0 ? -1 : +v.validationDays);
+
+  // Page 6's Enable Transaction Query Autovalidation (LATAM): found by its label (its id isn't known yet).
+  const autovalidationBox = () => fieldByLabel(LATAM.autovalidationLabel, 'input[type="checkbox"]');
 
   // Page 1's fields: by id (from the page check), or by label if the id differs.
   const TRACKING = [
@@ -595,10 +623,12 @@
         }
         const row = commissionRow();
         if (!row) fail('The row of commission boxes didn\'t appear after clicking Add Default Commission Group.');
-        const [transaction, commission, rate] = commissionBoxes(row);
+        const [transaction, commission, rate, cost] = commissionBoxes(row);
         await choose(transaction, v.transactionType, 'Transaction Type');
         await choose(commission, v.commissionType, 'Commission Type');
         await setText(rate, v.publisherCommission, 'Publisher commission');
+        if (v.latam && v.advertiserCost) await setText(cost, v.advertiserCost, 'Advertiser cost');
+        return noCost(v) ? { note: noCost(v) } : null;
       },
       save: () => button(['Save', 'Save changes', 'Update', 'Confirm']),
       // The grid shows no confirmation after saving; no error shown counts as saved.
@@ -656,14 +686,17 @@
     },
     {
       key: 'account', name: 'Account details', match: /\/merchant-settings\/.*\/account-details/,
-      async fill() {
+      async fill(v) {
         for (const id of ['ipTrackingEnabled', 'referer_truncation_isDomainIncludeInvalid']) if (!byId(id)) fail(`"${id}" tick box not found on the page.`);
         ensureChecked(byId('ipTrackingEnabled'), 'Enable IP tracking');
         ensureChecked(byId('referer_truncation_isDomainIncludeInvalid'), 'Strip path information if referrer has no valid domain');
+        // LATAM: Enable Transaction Query Autovalidation is always off.
+        if (v.latam) ensureUnchecked(autovalidationBox(), LATAM.autovalidationLabel);
       },
       save: () => byId('tracking-masterdata-submit'),
-      savedBoxes: ['ipTrackingEnabled', 'referer_truncation_isDomainIncludeInvalid'],
-      verify: () => [byId('ipTrackingEnabled')?.checked, byId('referer_truncation_isDomainIncludeInvalid')?.checked]
+      // The background check reads the saved page: these boxes must be ticked (true) or unticked (false).
+      savedBoxes: v => [['ipTrackingEnabled', true], ['referer_truncation_isDomainIncludeInvalid', true], ...(v.latam ? [[LATAM.autovalidationLabel, false]] : [])],
+      verify: v => [byId('ipTrackingEnabled')?.checked, byId('referer_truncation_isDomainIncludeInvalid')?.checked, ...(v.latam ? [autovalidationBox() ? !autovalidationBox().checked : false] : [])]
     },
     { key: 'fee', name: 'Fee manager', match: /\/finance\/fee-manager\//, skip: () => 'comes pre-filled' },
     {
@@ -679,6 +712,12 @@
         const days = fieldByLabel('Validation Period Days', 'input');
         if (!approval) fail('"Approval of Publishers Joining" not found on the page.');
         if (!days) fail('"Validation Period Days" not found on the page.');
+        // LATAM: always -1, whatever the record or the page says (Access included).
+        if (v.latam) {
+          chooseNative(approval, v.approval, 'Approval of Publishers Joining');
+          await setText(days, LATAM.validationDays, 'Validation Period Days');
+          return { note: `LATAM programme: Validation Period Days set to ${LATAM.validationDays}.` };
+        }
         // Validation Period Days: the record's "Auto validation period". For Access it's usually set
         // already: left alone unless it's empty or -1, when it becomes the record's period + 7.
         const now = String(days.value).trim();
@@ -697,7 +736,7 @@
       verify: v => {
         const approval = fieldByLabel('Approval of Publishers Joining', 'select');
         const days = String(fieldByLabel('Validation Period Days', 'input')?.value ?? '').trim();
-        const daysOk = v.platformOffer === 'Access' ? days !== '' && days !== '-1' : days === advertiserDays(v);
+        const daysOk = v.latam ? days === LATAM.validationDays : v.platformOffer === 'Access' ? days !== '' && days !== '-1' : days === advertiserDays(v);
         return [approval && same(approval.selectedOptions[0]?.text, v.approval), daysOk];
       }
     },
@@ -789,15 +828,25 @@
   // Fetches a fresh copy of the page and reads its tick boxes, so the tab itself never reloads (reloading
   // the result of a submitted form makes the browser ask about resending it, in front of the user).
   // Only a clear "all ticked" counts; anything else is left for the run to check on the page.
-  async function recheck(url) {
-    const boxes = (pageFor() || {}).savedBoxes;
-    if (!boxes) return { saved: false };
+  async function recheck(url, values = {}) {
+    const page = pageFor() || {};
+    if (!page.savedBoxes) return { saved: false };
+    const boxes = page.savedBoxes(values);
     try {
       const response = await root.fetch(url, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(T.recheckFetch) });
       if (!response.ok) return { saved: false };
       const copy = new root.DOMParser().parseFromString(await response.text(), 'text/html');
-      return { saved: boxes.every(id => { const el = copy.getElementById(id); return !!el && el.hasAttribute('checked'); }) };
+      return { saved: boxes.every(([idOrLabel, ticked]) => { const el = boxInCopy(copy, idOrLabel); return !!el && el.hasAttribute('checked') === ticked; }) };
     } catch { return { saved: false }; }
+  }
+  // A tick box in the fetched copy of a page: by id, or by its label's text.
+  function boxInCopy(copy, idOrLabel) {
+    const byIdNow = copy.getElementById(idOrLabel);
+    if (byIdNow) return byIdNow;
+    const label = [...copy.querySelectorAll('label')].find(l => same(l.textContent, idOrLabel));
+    if (!label) return null;
+    return (label.htmlFor && copy.getElementById(label.htmlFor)) || label.querySelector('input[type="checkbox"]')
+      || (label.parentElement && label.parentElement.querySelector('input[type="checkbox"]'));
   }
 
   // What the page looked like when a field couldn't be found: frames are the usual reason.
@@ -823,7 +872,7 @@
     if (!message) return undefined;
     if (message.action === 'tcaSetupFill') { fillPage(message.values, message.save).then(sendResponse); return true; }
     if (message.action === 'tcaSetupVerify') { verifyPage(message.values).then(sendResponse, error => sendResponse({ status: 'cancelled', message: error.message })); return true; }
-    if (message.action === 'tcaSetupRecheck') { recheck(message.url).then(sendResponse); return true; }
+    if (message.action === 'tcaSetupRecheck') { recheck(message.url, message.values).then(sendResponse); return true; }
     if (message.action === 'tcaSetupStop') { sendResponse(stopFill()); return undefined; }
     if (message.action === 'tcaSetupMark') { mark(message.symbol); sendResponse({ ok: true }); return undefined; }
     return undefined;
