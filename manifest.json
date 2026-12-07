@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "UI_AutoSetup_Prototype",
-  "version": "3.0.20",
-  "version_name": "3.0.20 AutoSetup prototype",
+  "version": "3.0.21",
+  "version_name": "3.0.21 AutoSetup prototype",
   "description": "Run Moonpull scans from Salesforce in one click, fill in and save the Technical Checklist, set up a new programme in the Awin UI and run its Internal Review.",
   "permissions": ["tabs", "storage", "activeTab", "scripting", "webRequest", "alarms", "notifications", "tabGroups"],
   "host_permissions": [
@@ -35,11 +35,11 @@
     },
     {
       "matches": ["https://awin.lightning.force.com/*"],
-      "js": ["salesforce.js"]
+      "js": ["autofill/lock.js", "salesforce.js"]
     },
     {
       "matches": ["https://awin.lightning.force.com/*", "file:///*/autofill/dev/mock/*.html*"],
-      "js": ["autofill/fields.js", "autofill/config.js", "autofill/settings.js", "autofill/templates.js", "autofill/engine.js", "autofill/content.js", "autofill/setup/form.js"],
+      "js": ["autofill/lock.js", "autofill/fields.js", "autofill/config.js", "autofill/settings.js", "autofill/templates.js", "autofill/engine.js", "autofill/content.js", "autofill/setup/form.js"],
       "run_at": "document_idle"
     },
     {

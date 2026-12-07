@@ -87,7 +87,7 @@ function worker({site = '', fetchAnswers = [], tc = 'Jane Smith', moonfill = MOO
   const listeners = [];
   const fetched = [];
   const chrome = {
-    runtime: {onMessage: {addListener: l => listeners.push(l)}},
+    runtime: {onMessage: {addListener: l => listeners.push(l)}, getManifest: () => ({version: '9.9.9', version_name: '9.9.9 test'})},
     storage: {local: {
       get: async k => (k in store ? {[k]: structuredClone(store[k])} : {}),
       set: async o => { for (const [k, v] of Object.entries(o)) store[k] = structuredClone(v); }
@@ -120,7 +120,7 @@ test('background: while SharePoint is not set up, uses wait in this browser sile
   const w = worker();
   assert.deepEqual(plain(await w.send({action: 'tcaUsage', event: {tool: 'Checklist', action: 'fill-save', outcome: 'success', tc: 'Jane Smith'}})), {ok: true});
   assert.equal(w.store.tcaUsageQueue.length, 1);
-  assert.equal(w.store.tcaUsageQueue[0].Version, '0.8.0');
+  assert.equal(w.store.tcaUsageQueue[0].Version, '9.9.9', 'the extension\'s own version, from manifest.json');
   assert.equal(w.fetched.length, 0);
   const status = await w.context.TCAUsageWorker.status();
   assert.equal(status.configured, false);

@@ -290,3 +290,22 @@ test("Deduplication Parameter = parameter name, Channel parameters implemented =
   r = mk("sv1=x", { dedup: "Yes", dedupParam: "utm_source", channelParams: "awin" });
   assert.equal(r.changes.find((c) => c.target === "append").to, "sv1=x&utm_source=awin");
 });
+
+test("LATAM: with no setup note, the review expects -1 from the record's country, and leaves Awin's -1 alone", () => {
+  require("../../config.js");   // the LATAM rule lives in config.js, shared with the setup
+  try {
+    const latamUi = () => { const u = ui(); u.migrated = page({ validationDays: "-1", manualApproval: true }); return u; };
+    for (const [country, offer] of [["Mexico", "Accelerate"], ["Brasil", "Access"], ["CO", "Advanced"]]) {
+      const r = run({ sf: { ...sf, country }, inputs: { ...inputs, offerOverride: offer }, ui: latamUi() });
+      const days = row(r, "Validation Period Days");
+      assert.equal(days.result, "pass", `${country}: ${JSON.stringify(days)}`);
+      assert.equal(days.expected, "-1");
+      assert.equal(ch(r, "validationDays"), undefined, `${country}: no change planned`);
+    }
+    const uk = run({ sf: { ...sf, country: "United Kingdom" }, ui: latamUi() });
+    assert.equal(row(uk, "Validation Period Days").result, "fail", "not LATAM: the contract's 30 is still expected");
+    assert.equal(ch(uk, "validationDays").to, "30");
+  } finally {
+    delete globalThis.TCA_CONFIG;
+  }
+});

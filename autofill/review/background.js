@@ -29,7 +29,22 @@ const VERSION = `${OIR_VERSION} (${MANIFEST.version_name || MANIFEST.version})`;
 const PAGE_FILES = ["autofill/review/lib/fields.js", "autofill/review/content/awin-page.js"];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// AutoSetup prototype: one tool per programme at a time. The 🚀 setup (setup/background.js, same service
+// worker) keeps the list of who is working on which MID; a review doesn't start, or carry on, while the
+// setup works on the same programme, so the two never change the same pages at once.
+const setupBusy = (mid, then) => `the 🚀 setup is running on MID ${mid}. Let it finish, then ${then}, so the two don't change the same pages at once`;
+function claimMid(mid) {
+  const b = self.TCABusy;
+  return b ? b.claim(String(mid), "review") : { mid: String(mid), tool: "review" };
+}
+const releaseMid = (token) => { if (self.TCABusy) self.TCABusy.release(token); };
+// Each working run's claim, by run id, so the watchdog can let go of a stuck run's MID (its run never ends).
+const midClaims = {};
+function holdMid(id, claim) { midClaims[id] = claim; }
+function freeMid(id) { releaseMid(midClaims[id]); delete midClaims[id]; }
 const runKey = (id) => RUN_PREFIX + id;
+// Every stored review, without reading anything else that's stored (autofill/stored.js).
+const storedRuns = () => (self.TCAStored ? self.TCAStored(RUN_PREFIX) : chrome.storage.local.get(null));
 const getRun = async (id) => (await chrome.storage.local.get(runKey(id)))[runKey(id)];
 const saveRun = (run) => chrome.storage.local.set({ [runKey(run.id)]: run });
 const pageDef = (key) => F.PAGES.find((p) => p.key === key);
@@ -48,7 +63,7 @@ const STALL_MS = 6 * 60 * 1000;
 function startWatchdog() { chrome.alarms.create("oirWatchdog", { periodInMinutes: 1 }); }
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name !== "oirWatchdog") return;
-  const all = await chrome.storage.local.get(null);
+  const all = await storedRuns();
   const active = Object.keys(all).filter((k) => k.startsWith(RUN_PREFIX) && ["running", "applying", "salesforce"].includes(all[k].state)).map((k) => all[k]);
   if (!active.length) { chrome.alarms.clear("oirWatchdog"); return; }
   for (const r of active) {
@@ -59,6 +74,7 @@ chrome.alarms.onAlarm.addListener(async (a) => {
       (x.steps || []).forEach((st) => { if (st.status === "running") { st.status = "fail"; st.detail = "no progress"; } });
     });
     await runLog(r.id, "error", "watchdog", msg);
+    freeMid(r.id);   // the stuck run never ends, so its MID is let go of here
     await closeGroup(r.id);
     notify("Optimus IR: review stopped", `MID ${r.awinId}: ${msg}`, r);
   }
@@ -399,22 +415,27 @@ async function startRun(msg) {
   }
   const missing = C.missingInputs(msg.inputs);
   if (missing.length) return { ok: false, error: "missing: " + missing.join(", ") };
-  const all = await chrome.storage.local.get(null);
+  const all = await storedRuns();
   if (Object.keys(all).some((k) => k.startsWith(RUN_PREFIX) && all[k].awinId === mid && ["running", "applying", "salesforce", "held"].includes(all[k].state))) {
     return { ok: false, error: `a review of MID ${mid} is already running or waiting for you` };
   }
+  const claim = claimMid(mid);
+  if (!claim) return { ok: false, error: self.TCABusy.holder(mid) === "setup" ? setupBusy(mid, "start the review") : `a review of MID ${mid} is already starting` };
   const id = crypto.randomUUID();
-  await saveRun({
-    id, version: VERSION, awinId: mid, name: (col.sf && col.sf.name) || "", recordId: col.recordId, recordUrl: col.recordUrl,
-    originTabId: msg.tabId || null, inputs: msg.inputs, inputsSource: msg.inputsSource || "form",
-    sf: col.sf || {}, startedAt: Date.now(), state: "running", step: "Starting",
-    steps: [], pages: {}, ui: {}, applied: [], groupId: null
-  });
-  await prune();
+  holdMid(id, claim);
+  try {
+    await saveRun({
+      id, version: VERSION, awinId: mid, name: (col.sf && col.sf.name) || "", recordId: col.recordId, recordUrl: col.recordUrl,
+      originTabId: msg.tabId || null, inputs: msg.inputs, inputsSource: msg.inputsSource || "form",
+      sf: col.sf || {}, startedAt: Date.now(), state: "running", step: "Starting",
+      steps: [], pages: {}, ui: {}, applied: [], groupId: null
+    });
+    await prune();
+  } catch (e) { freeMid(id); throw e; }
   runLog(id, "info", "start", `MID ${mid} · record ${col.recordId} · inputs (${msg.inputsSource || "form"}):`, msg.inputs);
   busy(true);
   startWatchdog();
-  pipeline(id).finally(() => busy(false)).catch(async (e) => {
+  pipeline(id).finally(() => { busy(false); freeMid(id); }).catch(async (e) => {
     await runLog(id, "error", "run", "stopped by an unexpected error:", e && e.stack ? e.stack : String(e));
     await mutate(id, (r) => { r.state = "failed"; r.error = e.message || String(e); r.finishedAt = Date.now(); });
     await closeGroup(id);
@@ -429,18 +450,23 @@ async function resumeRun(id, choice) {
   const run = await getRun(id);
   if (!run || run.state !== "held") return { ok: false, error: "this review is not waiting for a choice" };
   const keep = choice !== "delete";
-  await mutate(id, (r) => {
-    r.state = keep ? "salesforce" : "applying"; r.hold.choice = keep ? "keep" : "delete"; r.hold.chosenAt = Date.now();
-    const st = r.steps.find((x) => x.key === "hold"); if (st) { st.status = "ok"; st.detail = keep ? "stopped: kept for a manual check" : "carry on: deleting"; }
-  });
-  await runLog(id, "info", "test transactions", keep ? "kept: the TC stopped the review here" : "the TC chose to carry on and delete");
+  const claim = claimMid(run.awinId);
+  if (!claim) return { ok: false, error: setupBusy(run.awinId, "carry on here") };
+  holdMid(id, claim);
+  try {
+    await mutate(id, (r) => {
+      r.state = keep ? "salesforce" : "applying"; r.hold.choice = keep ? "keep" : "delete"; r.hold.chosenAt = Date.now();
+      const st = r.steps.find((x) => x.key === "hold"); if (st) { st.status = "ok"; st.detail = keep ? "stopped: kept for a manual check" : "carry on: deleting"; }
+    });
+    await runLog(id, "info", "test transactions", keep ? "kept: the TC stopped the review here" : "the TC chose to carry on and delete");
+  } catch (e) { freeMid(id); throw e; }
   busy(true);
   startWatchdog();
   (async () => {
     const c = (run.plan.changes || []).find((x) => x.target === "deleteTestTx");
     if (!keep && c) await deleteStep(id, c, false);
     await finishRun(id);
-  })().finally(() => busy(false)).catch(async (e) => {
+  })().finally(() => { busy(false); freeMid(id); }).catch(async (e) => {
     await runLog(id, "error", "run", "stopped by an unexpected error:", e && e.stack ? e.stack : String(e));
     await mutate(id, (r) => { r.state = "failed"; r.error = e.message || String(e); r.finishedAt = Date.now(); });
     await closeGroup(id);
@@ -973,7 +999,7 @@ async function finishSalesforce(id) {
 let lastRetry = 0;
 chrome.windows.onFocusChanged.addListener(async (wid) => {
   if (wid === chrome.windows.WINDOW_ID_NONE || Date.now() - lastRetry < 30000) return;
-  const all = await chrome.storage.local.get(null);
+  const all = await storedRuns();
   const waiting = Object.keys(all).filter((k) => k.startsWith(RUN_PREFIX) && all[k].state === "waiting_sf").map((k) => all[k]);
   if (!waiting.length) return;
   lastRetry = Date.now();
@@ -997,7 +1023,7 @@ async function describePages(id) {
 }
 
 async function prune() {
-  const all = await chrome.storage.local.get(null);
+  const all = await storedRuns();
   const runs = Object.keys(all).filter((k) => k.startsWith(RUN_PREFIX)).map((k) => all[k]).sort((a, b) => b.startedAt - a.startedAt);
   for (const r of runs.slice(HISTORY_MAX)) await chrome.storage.local.remove(runKey(r.id));
 }
@@ -1041,7 +1067,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 (async () => {
-  const all = await chrome.storage.local.get(null);
+  const all = await storedRuns();
   for (const k of Object.keys(all)) {
     const r = all[k];
     if (k.startsWith(RUN_PREFIX) && ["running", "applying", "salesforce"].includes(r.state)) {
@@ -1055,7 +1081,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 })();
 
 chrome.runtime.onStartup.addListener(async () => {
-  const all = await chrome.storage.local.get(null);
+  const all = await storedRuns();
   for (const k of Object.keys(all)) {
     const r = all[k];
     if (k.startsWith(RUN_PREFIX) && ["running", "applying", "salesforce"].includes(r.state)) {

@@ -3,7 +3,10 @@
 // ones follow Moonfill (github.com/OptimusRodier/moonfill), which fills fields on awin.lightning.force.com,
 // but the Technical Checklist itself is unverified. Use the panel's "Check page" report to correct them.
 globalThis.TCA_CONFIG = {
-  version: '0.8.0',
+  // The extension's version, read from manifest.json, so it can't go out of date (usage records, the panel).
+  get version() {
+    try { return globalThis.chrome.runtime.getManifest().version; } catch { return ''; }
+  },
   checklistTitle: 'Technical Checklist',
 
   // Date fields (Pixel Sent, Successful Tracking Test) are typed in this format, as a user would type
@@ -92,7 +95,16 @@ globalThis.TCA_CONFIG = {
     codes: ['MX', 'GT', 'BZ', 'SV', 'HN', 'NI', 'CR', 'PA', 'CO', 'VE', 'EC', 'PE', 'BO', 'BR', 'PY', 'CL', 'AR', 'UY', 'GY', 'SR', 'GF'],
     advertiserCostHeading: 'Advertiser Cost',                        // page 3, to the right of Publisher Commission
     autovalidationLabel: 'Enable Transaction Query Autovalidation',  // page 6: always unticked
-    validationDays: '-1'                                             // page 9: always
+    validationDays: '-1',                                            // page 9: always
+    // Is this "Country of the program" in LATAM? A country name (accents and case ignored, long forms such
+    // as "Bolivia, Plurinational State of" too) or a two-letter code. Used by the setup and the review.
+    matches(country) {
+      if (!country) return false;
+      if (this.codes.includes(String(country).trim().toUpperCase())) return true;
+      const plain = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const name = plain(country);
+      return this.countries.map(plain).some(c => name === c || name.startsWith(`${c},`) || name.startsWith(`${c} (`));
+    }
   },
 
   // After Run and save, the 🚀 setup moves the record's Implementation Status on, as the TC would:

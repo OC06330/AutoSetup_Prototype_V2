@@ -2,6 +2,17 @@
 
 What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
 
+**The setup and the Internal Review no longer get in each other's way (3.0.21, 7 December 2026)**
+- **One tool per programme at a time.** The setup won't start on a programme while the Internal Review is working on it, or is waiting for you in its panel. The review won't start, or carry on, while the setup is running on it. Each one says why and what to do. Different programmes can still run side by side.
+- **Each setup page checks it's on the right programme.** Before filling, and again just before Save, the page makes sure its address is for the setup's MID. If it isn't, nothing is saved, and the page is marked ⚠.
+- **Two setups at once keep their own tabs.** Each programme's tab group, Retry failed pages and Sign in use that programme's own tabs only.
+- **Chatter posts take turns.** The setup's summary, the review's report and the Moonpull result wait for each other, so two posts are never typed into the Chatter box at once. They also wait while another tool is editing the record.
+- **The setup's last steps happen on its own record.** If you've moved the tab to another record, the Implementation Status change and the Chatter summary wait until you go back to the setup's record.
+- **The Internal Review knows the LATAM rule.** It reads the record's Country of the program. For a LATAM programme it expects Validation Period Days to be -1, even without the setup's Chatter summary. Before, it would have changed -1 back to the record's period. The setup and the review now use the same LATAM country list (`autofill/config.js`).
+- **Usage records show the real version.** They said 0.8.0 whatever the version was. The checklist panel's version is fixed too.
+- **One shared lock for the record** (`autofill/lock.js`) instead of five copies, with the same rule for every tool. Before, two Moonfill scans finishing on the same record could let a third tool edit at the same time.
+- **Less reading of stored data.** Checks for scans and reviews read only what they need (`autofill/stored.js`), not everything that's stored.
+
 **Setup: LATAM programmes (3.0.20, 7 December 2026)**
 - The setup box now has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America: Mexico, Central or South America (mainland only for now). You can tick or untick it before starting.
 - When it's ticked, a box for the **Advertiser cost** appears. It goes into page 3, Commission groups, next to Publisher Commission. If you leave it empty, page 3 is filled without it and the results say so.

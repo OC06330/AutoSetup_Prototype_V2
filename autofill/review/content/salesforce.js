@@ -348,19 +348,18 @@
     if (input && kind !== "yesno") { if (input.value.trim() === value) return "same"; setNative(input, value); return "set"; }
     return "no editable control";
   }
-  // AutoSetup prototype: the record's edit lock (<html data-awin-edit-lock>) is shared with Moonfill's
-  // Moonpull fill and the Checklist Autofill, so two of them never edit the record at once. Waits up to
-  // 30 s for the other one to finish, then holds the lock while it edits.
-  const LOCK = "awinEditLock";
-  async function updateFields(rid, updates) {
-    const html = document.documentElement;
-    const free = await waitFor(() => !html.dataset[LOCK], 30000, 250);
-    if (!free) return { ok: false, retry: true, error: html.dataset[LOCK] === "moonfill" ? "Moonfill is filling this record from a Moonpull scan" : "another fill is still working on this record" };
-    const token = "internal-review-" + Math.random().toString(36).slice(2, 8);
-    html.dataset[LOCK] = token;
-    try { return await updateFieldsUnlocked(rid, updates); }
-    finally { if (html.dataset[LOCK] === token) delete html.dataset[LOCK]; }
+  // AutoSetup prototype: one writer at a time on the record (autofill/lock.js), shared with Moonfill, the
+  // Checklist Autofill and the setup. Waits up to 30 s for the other tool, then holds the lock while it
+  // edits or posts: two posts typed into the Chatter box at once would run together.
+  async function locked(name, work) {
+    const lock = self.TCARecordLock;
+    const token = await lock.take(name);
+    if (!token) return { ok: false, retry: true, error: lock.busyMessage() };
+    try { return await work(); }
+    finally { lock.release(token); }
   }
+  const updateFields = (rid, updates) => locked("internal-review", () => updateFieldsUnlocked(rid, updates));
+  const postLocked = (text, mention) => locked("internal-review-chatter", () => postToChatter(text, mention));
   async function updateFieldsUnlocked(rid, updates) {
     if (recordId() !== rid) return { ok: false, error: "the tab is not on the expected record" };
     if (document.visibilityState !== "visible") return { ok: false, retry: true, error: "the record tab is not visible" };
@@ -418,7 +417,7 @@
         return { ok: true, recordId: rid, recordUrl: `${location.origin}/lightning/r/TSE__c/${rid}/view`, ...rec, checklist };
       })();
     } else if (msg.action === "oirSfUpdate") p = updateFields(msg.recordId, msg.updates || []);
-    else if (msg.action === "oirPostChatter") p = recordId() === msg.recordId ? postToChatter(msg.text, msg.mention) : Promise.resolve({ ok: false, error: "the tab is not on the expected record" });
+    else if (msg.action === "oirPostChatter") p = recordId() === msg.recordId ? postLocked(msg.text, msg.mention) : Promise.resolve({ ok: false, error: "the tab is not on the expected record" });
     else if (msg.action === "oirPing") p = Promise.resolve({ ok: true, recordId: recordId() });
     if (!p) return;
     p.then((res) => {

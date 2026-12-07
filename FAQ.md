@@ -167,9 +167,10 @@ Click **Enter the details by hand**, which opens every field at once. **Run Inte
 ### Can it break a record or an Awin account?
 It's built to change only what it's meant to, and to check its work:
 - **Only its own fields.** Each tool changes only the fields it's for. Everything else on the page is left as it is.
-- **Nothing undone.** It never unticks, deletes or removes anything. The one exception is the review deleting that programme's **test transactions**.
+- **Nothing undone.** It never unticks, deletes or removes anything, with two exceptions: the review deletes that programme's **test transactions**, and the setup unticks **Enable Transaction Query Autovalidation** for LATAM programmes.
 - **Checked after saving.** The checklist, the setup and the review read back what they saved, and report anything that didn't stick.
-- **One writer at a time.** The tools share an edit lock, so two of them never edit the record at once.
+- **One writer at a time.** The tools share an edit lock, so two of them never edit the record or post to its Chatter at once.
+- **One tool per programme.** The setup and the review never work on the same programme's Awin pages at the same time. Each setup page also checks it's on the right programme before it saves.
 - **A review step if you want one.** **Fill only**, **Check page** and **Cancel** are always there.
 
 ### Whose logins does it use?

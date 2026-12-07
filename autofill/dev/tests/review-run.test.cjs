@@ -197,6 +197,13 @@ const ENDED = ["done", "failed", "waiting_sf", "blocked"];
     checks.push([`${choice}: a second click does nothing`, second.ok === false, JSON.stringify(second)]);
   }
 
+  // one tool per programme: no review while the 🚀 setup works on the same MID (its list, shared in the worker)
+  ctx.TCABusy = { claim: (mid) => (mid === "131530" ? null : { mid }), holder: () => "setup", release() {} };
+  const blockedBySetup = await send({ action: "oirStart", mid: "131530", signedIn: true, inputs: baseInputs, tabId: 99,
+    collected: { recordId: "a0CTr0000E880fGMQQ", recordUrl: RECORD, sf: { awinId: "131530" } } });
+  checks.push(["no review while the setup runs on the same MID", blockedBySetup.ok === false && /setup is running on MID 131530/.test(blockedBySetup.error), JSON.stringify(blockedBySetup)]);
+  delete ctx.TCABusy;
+
   let failed = 0;
   for (const [name, okk, detail] of checks) { console.log(`${okk ? "ok  " : "FAIL"} ${name}${detail && !okk ? " · " + detail : ""}`); if (!okk) failed++; }
   console.log(`total ${t()} ms`);

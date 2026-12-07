@@ -481,9 +481,19 @@ async function postToChatter(text, recordId, share, opts = {}) {
   return { ok: true };
 }
 
+// Posting takes the record's lock (autofill/lock.js), shared with the Checklist Autofill, the setup and the
+// Internal Review: two posts typed into the Chatter box at once would run together. Waits up to 30 s for
+// the other tool to finish, then says so (the caller tries again).
+async function postLocked(...args) {
+  const token = await TCARecordLock.take("moonfill-chatter");
+  if (!token) return fail(`${TCARecordLock.busyMessage()}, so nothing was posted yet`);
+  try { return await postToChatter(...args); }
+  finally { TCARecordLock.release(token); }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.action !== "moonfillPost") return;
-  postToChatter(msg.text, msg.recordId, msg.share !== false, { fast: !!msg.fast, activated: !!msg.activated, visibleWaitMs: msg.visibleWaitMs })
+  postLocked(msg.text, msg.recordId, msg.share !== false, { fast: !!msg.fast, activated: !!msg.activated, visibleWaitMs: msg.visibleWaitMs })
     .then(sendResponse)
     .catch((e) => sendResponse(fail(String((e && e.message) || e), false)));
   return true; // async response
@@ -649,20 +659,19 @@ async function ffEnsureEditMode() {
   return !!found;
 }
 
-// One writer at a time on the record: Techfill takes the same lock (<html data-awin-edit-lock>) while it fills.
+// One writer at a time on the record (autofill/lock.js), the same lock as every other tool.
 // If Techfill left its review form open on this record, the scan fields are filled into it but NOT saved.
 async function fillMoonpullFields(recordId, fields, save) {
   const root = document.documentElement;
-  const free = await waitFor(() => !root.dataset.awinEditLock || root.dataset.awinEditLock === "moonfill", 30000, 500);
-  if (!free) return { ok: false, error: "Techfill is filling this record, so the scan fields were not filled (Force paste retries)" };
-  root.dataset.awinEditLock = "moonfill";
+  const token = await TCARecordLock.take("moonfill");
+  if (!token) return { ok: false, error: `${TCARecordLock.busyMessage()}, so the scan fields were not filled (Force paste retries)` };
   try {
     const reviewForm = root.dataset.techfillOpenEdit === recordId && ffVisibleAll(FF_SAVE).length > 0;
     const rep = await fillMoonpullFieldsInner(recordId, fields, save && !reviewForm);
     if (reviewForm && rep && rep.ok) { rep.reviewForm = true; rep.keepOpen = rep.keepOpen || rep.set.length > 0; }
     return rep;
   } finally {
-    if (root.dataset.awinEditLock === "moonfill") delete root.dataset.awinEditLock;
+    TCARecordLock.release(token);
   }
 }
 

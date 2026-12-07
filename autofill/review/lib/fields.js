@@ -8,6 +8,7 @@
     awinId:            ["Awin Program ID", "Awin Programme ID", "Program ID"],
     status:            ["Implementation Status", "Status"],
     region:            ["Region of the program", "Region"],
+    country:           ["Country of the program"],   // LATAM programmes: Validation Period Days is always -1
     website:           ["Program website", "Programme website", "Website"],
     landingPage:       ["URL of Landing Page", "Landing Page URL", "Landing page"],
     dedup:             ["Deduplication"],

@@ -1,6 +1,6 @@
 // Programme setup, stage 3 (page side): fills one Awin UI setup page from the values entered in the
 // setup form, then saves it. Driven by the background script, one page at a time:
-//   { action: 'tcaSetupFill', values, save }  →  { status: 'skipped' | 'filled' | 'saving' | 'failed', message }
+//   { action: 'tcaSetupFill', values, save, mid }  →  { status: 'skipped' | 'filled' | 'saving' | 'failed', message }
 //   { action: 'tcaSetupVerify', values }       →  { status: 'saved' | 'unconfirmed' | 'failed', message }
 //   { action: 'tcaSetupRecheck', url, values }  →  { saved }: what Awin now has saved, read without touching the tab
 //   { action: 'tcaSetupStop' }  →  { ok, saved, saveStopped }: stops filling at once (the ✕). saved: Save had
@@ -775,7 +775,17 @@
   const signInForm = () => shown('input[type="password"]').length > 0;
 
   // One fill at a time: a new one waits for a stopped one to wind down.
-  function fillPage(values, save) {
+  // Is this tab's address for the run's programme? Every setup address carries the MID, as a part of the
+  // path or as advertiserId=. Another long number there means the tab is on another programme's page. An
+  // address with no number at all (say, where a form's Submit lands) can't tell, so it's let through.
+  function onProgramme(mid) {
+    if (!mid) return true;   // the tests' direct calls give none
+    const where = root.location.pathname + root.location.search;
+    return new RegExp(`(^|[/=])${String(mid).replace(/\D/g, '')}([/?&#]|$)`).test(where) || !/\d{4,}/.test(where);
+  }
+  const otherProgramme = (mid, what) => ({ status: 'failed', message: `This tab is showing another programme's page (${root.location.pathname.replace(/\d{4,}/g, '#')}), not MID ${mid}'s, so ${what}.` });
+
+  function fillPage(values, save, mid) {
     const before = run.filling;
     const stops = run.stops;
     return (run.filling = (async () => {
@@ -783,13 +793,14 @@
       if (run.stops !== stops) return { status: 'cancelled', message: 'Stopped.' };
       run.stopped = false;
       run.saved = false;
-      return fillNow(values, save);
+      return fillNow(values, save, mid);
     })());
   }
 
-  async function fillNow(values, save) {
+  async function fillNow(values, save, mid) {
     const page = pageFor();
     if (signInForm()) return { status: 'signin', message: 'Awin\'s sign-in form is showing.', login: true };
+    if (page && !onProgramme(mid)) return otherProgramme(mid, 'nothing was filled');
     if (!page) {
       const path = root.location.pathname.replace(/\d{4,}/g, '#');
       if (/authori[sz]e|login|signin|sign-in|prelogin|\/idp\/|\/oidc|\/sso|callback/i.test(path)) return { status: 'signin', message: `Awin's sign-in page is showing (${path}).`, login: /login/i.test(path) };
@@ -805,6 +816,7 @@
       if (early && early.status) return { ...early, page: page.key };
       if (!save) return { status: 'filled', message: `Filled, not saved: check it, then save it yourself.${note ? ' ' + note : ''}`, page: page.key, note };
       const upToDate = page.verify && (() => { try { return page.verify(values).every(Boolean); } catch { return false; } });
+      if (!onProgramme(mid)) return { ...otherProgramme(mid, 'it was filled but not saved'), page: page.key };   // checked again just before Save
       return { ...(await clickSave(page.save(), 'Save', upToDate)), page: page.key, note };
     } catch (error) {
       if (error instanceof StoppedError) return { status: 'cancelled', message: 'Stopped.', page: page.key };
@@ -870,7 +882,7 @@
   if (root.top !== root || !root.chrome || !root.chrome.runtime || !root.chrome.runtime.onMessage) return;
   root.chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message) return undefined;
-    if (message.action === 'tcaSetupFill') { fillPage(message.values, message.save).then(sendResponse); return true; }
+    if (message.action === 'tcaSetupFill') { fillPage(message.values, message.save, message.mid).then(sendResponse); return true; }
     if (message.action === 'tcaSetupVerify') { verifyPage(message.values).then(sendResponse, error => sendResponse({ status: 'cancelled', message: error.message })); return true; }
     if (message.action === 'tcaSetupRecheck') { recheck(message.url, message.values).then(sendResponse); return true; }
     if (message.action === 'tcaSetupStop') { sendResponse(stopFill()); return undefined; }

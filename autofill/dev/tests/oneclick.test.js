@@ -11,7 +11,7 @@ const read = path => readFileSync(new URL(path, root), 'utf8');
 const fullSpec = JSON.parse(read('field-specification.json'));
 const spec = fullSpec.fields;
 const fixed = spec.filter(f => !f.excluded && !f.rule);
-const [fieldsJs, configJs, settingsJs, templatesJs, engineJs, contentJs] = ['fields.js', 'config.js', 'settings.js', 'templates.js', 'engine.js', 'content.js'].map(f => read('../' + f));
+const [lockJs, fieldsJs, configJs, settingsJs, templatesJs, engineJs, contentJs] = ['lock.js', 'fields.js', 'config.js', 'settings.js', 'templates.js', 'engine.js', 'content.js'].map(f => read('../' + f));
 
 // A stand-in for the extension's chrome.storage.sync, permissions and runtime messaging.
 // site(message) answers the panel's "read this site" requests, as the background script would.
@@ -58,6 +58,7 @@ async function open(mock, scenario = 'success', configure, chrome) {
   const {window} = dom;
   if (chrome) window.chrome = chrome;
   window.eval(fieldsJs);
+  window.eval(lockJs);
   window.eval(configJs);
   Object.assign(window.TCA_CONFIG, {timeouts: {editMode: 1000, dropdown: 600, save: 1500, readBack: 1000, draw: 20, lock: 500}, pollMs: 20});
   configure?.(window.TCA_CONFIG);
@@ -130,9 +131,9 @@ test('manifest: Moonfill entries unchanged; autofill added as its own content sc
   assert.equal(manifest.name, 'UI_AutoSetup_Prototype', 'the prototype has its own name, so it isn\'t confused with the team release');
   assert.deepEqual(manifest.content_scripts.slice(0, 2), [
     {matches: ['https://forms.office.com/*', 'https://forms.cloud.microsoft/*'], js: ['content.js']},
-    {matches: ['https://awin.lightning.force.com/*'], js: ['salesforce.js']}
+    {matches: ['https://awin.lightning.force.com/*'], js: ['autofill/lock.js', 'salesforce.js']}   // the shared record lock first
   ]);
-  assert.deepEqual(manifest.content_scripts[2].js, ['fields.js', 'config.js', 'settings.js', 'templates.js', 'engine.js', 'content.js', 'setup/form.js'].map(f => 'autofill/' + f));
+  assert.deepEqual(manifest.content_scripts[2].js, ['lock.js', 'fields.js', 'config.js', 'settings.js', 'templates.js', 'engine.js', 'content.js', 'setup/form.js'].map(f => 'autofill/' + f));
   assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://*/*'], 'reading client sites is optional, granted in Settings');
   assert.deepEqual(manifest.host_permissions.slice(0, 4), ['https://forms.office.com/*', 'https://forms.cloud.microsoft/*', 'https://awin.lightning.force.com/*', 'https://zanox.sharepoint.com/*'], "Moonfill's own site access unchanged");
   assert.deepEqual(manifest.host_permissions.slice(4), ['https://ui.awin.com/*'], 'plus the Awin setup pages (to set code editors from the page side)');

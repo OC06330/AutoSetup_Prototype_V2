@@ -473,10 +473,6 @@
 
   // ---------- Fill (and optionally save) ----------
 
-  // One writer at a time on the record: Moonfill's scan-field fill (salesforce.js) waits while this
-  // attribute is set by anyone else, and a run here waits while Moonfill (or another run) holds it.
-  const LOCK = 'awinEditLock';
-
   // opts.mode: 'save' (default) clicks Salesforce's Save; 'fill' stops before Save.
   async function run(doc, cfg, fields, opts = {}) {
     const S = cfg.selectors;
@@ -503,12 +499,12 @@
       };
     };
 
-    const html = doc.documentElement;
-    const token = `checklist-${Math.random().toString(36).slice(2, 8)}`;
+    // One writer at a time on the record (autofill/lock.js).
+    const lock = root.TCARecordLock;
+    let token = null;
     try {
-      const free = await waitFor(() => !html.dataset[LOCK], (cfg.timeouts && cfg.timeouts.lock) || 30000, 250);
-      if (!free) throw new StopError(html.dataset[LOCK] === 'moonfill' ? 'Moonfill is filling this record from a Moonpull scan: try again in a few seconds.' : 'Another fill is still working on this record: try again when it has finished.');
-      html.dataset[LOCK] = token;
+      token = await lock.take('checklist', { wait: (cfg.timeouts && cfg.timeouts.lock) || 30000, doc });
+      if (!token) throw new StopError(`${lock.busyMessage(doc)}: try again when it has finished.`.replace(/^./, c => c.toUpperCase()));
 
       // Clean baseline: Save commits the whole page, so unrelated unsaved edits would be saved with ours.
       if (isEditing(doc, cfg)) throw new StopError('The record is already in edit mode. Save or cancel your own edits first.');
@@ -646,7 +642,7 @@
       if (error instanceof StopError) return fail(error.message);
       return fail(`Unexpected error: ${error.message}.`);
     } finally {
-      if (html.dataset[LOCK] === token) delete html.dataset[LOCK];
+      lock.release(token, doc);
     }
   }
 

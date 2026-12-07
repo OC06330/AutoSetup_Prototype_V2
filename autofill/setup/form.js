@@ -28,17 +28,6 @@
   }
   const number = text => { const m = String(text).replace(',', '.').match(/-?\d+(\.\d+)?/); return m ? m[0] : ''; };
 
-  // LATAM (config.js): the record's "Country of the program", as Moonfill reads it. A country name
-  // (accents and case ignored, "Bolivia, Plurinational State of" too) or a two-letter code.
-  const plainName = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-  function isLatam(country) {
-    const L = cfg.latam;
-    if (!L || !country) return false;
-    if (L.codes.includes(String(country).trim().toUpperCase())) return true;
-    const name = plainName(country);
-    return L.countries.map(plainName).some(c => name === c || name.startsWith(`${c},`) || name.startsWith(`${c} (`));
-  }
-
   // Everything the setup needs, from the record: { values, missing: [what's missing], core: bool }.
   // core: the Landing Page URL or Platform Offer is missing, so it can only run with the details
   // entered by hand. Other gaps only affect their own page.
@@ -64,7 +53,7 @@
     else if (commission.commissionProblem) missing.push(R.commissionAmount);
     const validationDays = (field(R.validationPeriod).match(/\d+/) || [''])[0];
     const country = cfg.latam ? field(cfg.latam.countryLabel) : '';
-    const latam = isLatam(country);
+    const latam = !!cfg.latam && cfg.latam.matches(country);   // the record's "Country of the program", as Moonfill reads it
     if (!validationDays && !latam) missing.push(R.validationPeriod);   // LATAM: always -1, so not needed
 
     const values = {
@@ -591,7 +580,7 @@
   }
   async function showSignIn() {
     const i = signInPage();
-    await ask({ action: 'tcaSetupShowTab', index: i >= 0 ? i : retryable()[0] });
+    await ask({ action: 'tcaSetupShowTab', mid: lastRun ? lastRun.mid : mid, index: i >= 0 ? i : retryable()[0] });
   }
   async function retryFailed() {
     const only = retryable();
@@ -688,7 +677,9 @@
       `Posted by ${tool}.`
     ].filter(line => line !== false && line !== 0 && line !== null && line !== undefined).join('\n').replace(/\n{3,}/g, '\n\n');
   }
+  let stopWaiting = () => {};   // the summary still waiting for the TC to go back to the record, if any
   function postSummary(update, markIt) {
+    stopWaiting();   // a newer summary (after Retry failed pages) replaces one that hasn't been posted yet
     const note = $('.chatter');
     const run = lastRun;
     const post = async () => {
@@ -705,15 +696,26 @@
       note.textContent = answer.ok ? '✓ Summary posted to the record\'s Chatter.'
         : `⚠ The summary wasn't posted to Chatter: ${answer.error || 'no answer'}. Copy results has the same details.`;
     };
-    if (document.visibilityState !== 'hidden') { post(); return; }
-    note.textContent = `The summary will be posted to the record's Chatter${markIt && cfg.statusAfterSetup ? `, and Implementation Status set to ${cfg.statusAfterSetup.to},` : ''} when you come back to this tab.`;
-    const onShow = () => {
-      if (document.visibilityState === 'hidden') return;
-      document.removeEventListener('visibilitychange', onShow);
+    // Only on this setup's own record, with the tab in front: if the TC has moved this tab to another record
+    // (to start a review there, say), the status and summary wait until they come back to it.
+    const ready = () => document.visibilityState !== 'hidden' && onRecord(run.recordId);
+    if (ready()) { post(); return; }
+    const what = `The summary will be posted to the record's Chatter${markIt && cfg.statusAfterSetup ? `, and Implementation Status set to ${cfg.statusAfterSetup.to},` : ''}`;
+    note.textContent = onRecord(run.recordId) ? `${what} when you come back to this tab.` : `${what} when you go back to this setup's record (MID ${run.mid}).`;
+    let timer = null;
+    const stopWatching = () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); stopWaiting = () => {}; };
+    const check = () => {
+      if (run !== lastRun) { stopWatching(); return; }
+      if (!ready()) return;
+      stopWatching();
       post();
     };
-    document.addEventListener('visibilitychange', onShow);
+    timer = setInterval(check, 1000);
+    document.addEventListener('visibilitychange', check);
+    stopWaiting = stopWatching;
   }
+  // Is this tab showing the record with this id? (No id known: assume so.)
+  const onRecord = id => !id || (location.pathname.match(/\/TSE__c\/([a-zA-Z0-9]+)/) || [])[1] === id;
 
   // ---------- the record's Implementation Status, after Run and save ----------
   // The TC's last step of a setup, done for them: on the status path at the top of the record, click
@@ -735,6 +737,7 @@
     const is = (li, name) => !!li && norm(label(li)) === norm(name);
     const byHand = `Mark ${st.to} on the status path at the top of the record by hand.`;
     const fail = message => { statusResult = { status: 'failed', message }; note.textContent = `⚠ Implementation Status wasn't changed: ${message}. ${byHand}`; };
+    if (lastRun && !onRecord(lastRun.recordId)) return fail('this tab is showing another record');
     note.textContent = 'Implementation Status: checking it…';
     const now = await waitFor(current, 3000);
     if (!now) return fail('the status path wasn\'t found on the record');
@@ -747,14 +750,21 @@
     if (engine.isEditing(document, cfg)) return fail('the record is being edited');
     const target = steps().find(li => is(li, st.to));
     if (!target) return fail(`the status path has no ${st.to} step`);
-    note.textContent = `Implementation Status: marking ${st.to}…`;
-    clickLikeUser(target.querySelector('a') || target);
-    const mark = await waitFor(() => all(scope(), 'button').filter(visible).find(b => /^mark as current\b/.test(norm(b.textContent)) && !b.disabled), 5000);
-    if (!mark) return fail('the "Mark as Current" button didn\'t appear');
-    clickLikeUser(mark);
-    if (!await waitFor(() => is(current(), st.to), 15000, 250)) return fail(`Salesforce didn't show ${st.to} as the current status`);
-    statusResult = { status: 'changed', value: st.to, was };
-    note.textContent = `✓ Implementation Status changed from ${was} to ${st.to}.`;
+    // One writer at a time on the record (autofill/lock.js).
+    const token = await globalThis.TCARecordLock.take('setup-status');
+    if (!token) return fail(globalThis.TCARecordLock.busyMessage());
+    try {
+      note.textContent = `Implementation Status: marking ${st.to}…`;
+      clickLikeUser(target.querySelector('a') || target);
+      const mark = await waitFor(() => all(scope(), 'button').filter(visible).find(b => /^mark as current\b/.test(norm(b.textContent)) && !b.disabled), 5000);
+      if (!mark) return fail('the "Mark as Current" button didn\'t appear');
+      clickLikeUser(mark);
+      if (!await waitFor(() => is(current(), st.to), 15000, 250)) return fail(`Salesforce didn't show ${st.to} as the current status`);
+      statusResult = { status: 'changed', value: st.to, was };
+      note.textContent = `✓ Implementation Status changed from ${was} to ${st.to}.`;
+    } finally {
+      globalThis.TCARecordLock.release(token);
+    }
   }
   const statusLine = r => (r.status === 'changed' ? `${r.value} (was ${r.was})` : r.status === 'kept' ? `${r.value}, left as it was` : `not changed (${short(r.message)})`);
 

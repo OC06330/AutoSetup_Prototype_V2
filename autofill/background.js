@@ -65,6 +65,13 @@
   });
 })();
 
+// Reading only some of what's stored (stored.js), used by the scans, the setup and the review.
+try {
+  if (typeof importScripts === 'function') importScripts('autofill/stored.js');
+} catch (error) {
+  console.error('stored.js failed to load', error);
+}
+
 // Usage reporting (usage.js): queues "who used what" records and sends them to SharePoint once
 // config.usage.site is set. Kept separate so a failure here can't affect site reading above.
 try {

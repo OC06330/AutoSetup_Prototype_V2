@@ -159,7 +159,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.20 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.21 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -240,6 +240,10 @@ Moonfill is not in the browser store yet, so it is installed from the folder you
 1. **Save or cancel your own edits first.** The checklist won't start while the record is in edit mode, because Salesforce's Save would also save your unrelated changes.
 2. **Don't fill the checklist while a scan result is being posted to the same record.** Wait until the card says Complete.
 3. **New to it, or changed your settings?** Use **Check page** and **Fill only** first, on a record that's easy to put right.
+
+**Setup and Internal Review**
+1. **One programme, one tool at a time.** Let the setup finish before you start the review on the same programme. The extension won't let them overlap. It tells you which one is running.
+2. **Different programmes are fine side by side.** Each keeps to its own tabs and its own record.
 
 ---
 
@@ -324,6 +328,17 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**The setup and the Internal Review no longer get in each other's way (3.0.21, 7 December 2026)**
+- **One tool per programme at a time.** The setup won't start on a programme while the Internal Review is working on it, or is waiting for you in its panel. The review won't start, or carry on, while the setup is running on it. Each one says why and what to do. Different programmes can still run side by side.
+- **Each setup page checks it's on the right programme.** Before filling, and again just before Save, the page makes sure its address is for the setup's MID. If it isn't, nothing is saved, and the page is marked ⚠.
+- **Two setups at once keep their own tabs.** Each programme's tab group, Retry failed pages and Sign in use that programme's own tabs only.
+- **Chatter posts take turns.** The setup's summary, the review's report and the Moonpull result wait for each other, so two posts are never typed into the Chatter box at once. They also wait while another tool is editing the record.
+- **The setup's last steps happen on its own record.** If you've moved the tab to another record, the Implementation Status change and the Chatter summary wait until you go back to the setup's record.
+- **The Internal Review knows the LATAM rule.** It reads the record's Country of the program. For a LATAM programme it expects Validation Period Days to be -1, even without the setup's Chatter summary. Before, it would have changed -1 back to the record's period. The setup and the review now use the same LATAM country list (`autofill/config.js`).
+- **Usage records show the real version.** They said 0.8.0 whatever the version was. The checklist panel's version is fixed too.
+- **One shared lock for the record** (`autofill/lock.js`) instead of five copies, with the same rule for every tool. Before, two Moonfill scans finishing on the same record could let a third tool edit at the same time.
+- **Less reading of stored data.** Checks for scans and reviews read only what they need (`autofill/stored.js`), not everything that's stored.
 
 **Setup: LATAM programmes (3.0.20, 7 December 2026)**
 - The setup box now has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America: Mexico, Central or South America (mainland only for now). You can tick or untick it before starting.

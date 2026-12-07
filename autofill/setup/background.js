@@ -1,5 +1,6 @@
 // Programme setup, stage 3 (background): runs the setup started from the 🚀 New Implementation form.
-//   { action: 'tcaSetupRun', mid, values, save, group?, only? }  →  { ok } at once; progress goes back to the record tab
+//   { action: 'tcaSetupRun', mid, values, save, group?, only? }  →  { ok } at once (or { ok: false, error } if the
+//   Internal Review or another setup is working on this MID); progress goes back to the record tab
 //   group: the tab group's name, the record's Signed Product ("<MID> setup" without one).
 //   only: the pages to do (by position), for "Retry failed pages": the others are left as they are, and
 //   the tabs still open from the last run for this MID are used again.
@@ -23,8 +24,32 @@
   // STOPPED the moment ✕ is clicked, so nothing the run is waiting for holds it up.
   const STOPPED = new Error('stopped');
   const running = new Set();
-  function newStop(recordTabId) {
-    const stop = { recordTabId, stopped: false };
+
+  // Which tool is working on which programme's Awin pages right now (MID → 'setup' or 'review').
+  // Shared with the Internal Review (review/background.js), which runs in the same service worker, so
+  // the two never work on the same programme at once: their edits to the same pages would get mixed up.
+  const busy = globalThis.TCABusy = globalThis.TCABusy || (() => {
+    const claims = new Map();
+    return {
+      // Returns a token if the MID was free, otherwise null.
+      claim(mid, tool) { if (claims.has(mid)) return null; const token = { mid, tool }; claims.set(mid, token); return token; },
+      holder: mid => (claims.get(mid) || {}).tool || null,
+      release(token) { if (token && claims.get(token.mid) === token) claims.delete(token.mid); }
+    };
+  })();
+  // An Internal Review of this MID that is reading or changing its Awin pages, or waiting for the TC to
+  // carry on: 'running' or 'held'; null if there's none.
+  async function reviewOn(mid) {
+    if (busy.holder(mid) === 'review') return 'running';
+    try {
+      const all = globalThis.TCAStored ? await globalThis.TCAStored('oirRun_') : await chrome.storage.local.get(null);
+      const run = Object.keys(all).filter(k => k.startsWith('oirRun_')).map(k => all[k])
+        .find(r => r && String(r.awinId) === mid && ['running', 'applying', 'held'].includes(r.state));
+      return run ? (run.state === 'held' ? 'held' : 'running') : null;
+    } catch { return null; }
+  }
+  function newStop(recordTabId, mid) {
+    const stop = { recordTabId, mid, stopped: false };
     const clicked = new Promise(resolve => { stop.now = () => { stop.stopped = true; resolve(); }; });
     stop.until = promise => Promise.race([clicked.then(() => { throw STOPPED; }), promise]);
     return stop;
@@ -115,7 +140,7 @@
   // for it to come back to the setup page first.
   async function fillWhenReady(tabId, values, save, stop) {
     for (let wait = 0; ; wait++) {
-      const filled = await ask(tabId, { action: 'tcaSetupFill', values, save }, stop);
+      const filled = await ask(tabId, { action: 'tcaSetupFill', values, save, mid: stop.mid }, stop);
       if (filled.status !== 'signin') return filled;
       if (wait >= T.signinWaits) {
         return { status: 'failed', signin: true, message: filled.login ? 'Awin asked to sign in again in this tab.' : `${filled.message} It didn't return to the setup page.` };
@@ -169,12 +194,14 @@
 
   // The latest run's tabs, by page position: "Retry failed pages" uses them again, and "Sign in"
   // brings the one showing Awin's sign-in to the front.
-  const last = { mid: null, tabs: [], group: null };
+  // Each programme's latest run: its tabs by page position, and its tab group. Kept per MID, so two setups
+  // running at once never add tabs to each other's group, or retry in each other's tabs.
+  const lastRuns = new Map();   // mid → { tabs, group }
 
   async function run({ mid, values, save, only, group }, recordTabId) {
     const groupTitle = String(group || '').replace(/\s+/g, ' ').trim() || `${mid} setup`;
     const progress = update => chrome.tabs.sendMessage(recordTabId, { action: 'tcaSetupProgress', ...update }).catch(() => {});
-    const stop = newStop(recordTabId);
+    const stop = newStop(recordTabId, mid);
     const urls = globalThis.TCAPages ? globalThis.TCAPages.setupUrls(mid) : null;   // the setup's page list (autofill/pages.js)
     if (!urls || urls.length !== PAGES.length) {
       progress({ done: true, error: 'The list of setup pages didn\'t load, so the setup can\'t run. Reload the extension, or use "Just open the tabs".' });
@@ -182,7 +209,8 @@
     }
     const pages = Array.isArray(only) && only.length ? [...new Set(only.map(Number))].filter(i => i >= 0 && i < urls.length).sort((a, b) => a - b) : urls.map((u, i) => i);
     const retrying = Array.isArray(only) && only.length > 0;
-    if (!retrying || last.mid !== mid) Object.assign(last, { mid, tabs: [], group: null });
+    let last = lastRuns.get(mid);
+    if (!retrying || !last) { last = { tabs: [], group: null }; lastRuns.set(mid, last); }
     // Tabs open one at a time, as each page's turn comes: opening all ten at once sends some of them
     // to Awin's sign-in pages.
     // To save time, the next page is opened once the current one has loaded (its sign-in is done),
@@ -361,10 +389,10 @@
 
   // "Sign in" on the setup box: brings the tab showing Awin's sign-in to the front, so the TC can sign in
   // right there. Without that tab (closed, or none known), Awin opens in a new tab.
-  //   { action: 'tcaSetupShowTab', index }  →  { ok, opened? }
+  //   { action: 'tcaSetupShowTab', mid, index }  →  { ok, opened? }
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || message.action !== 'tcaSetupShowTab') return undefined;
-    const tab = last.tabs[Number(message.index)];
+    const tab = (lastRuns.get(String(message.mid || '').replace(/\D/g, '')) || { tabs: [] }).tabs[Number(message.index)];
     (async () => {
       if (tab) {
         try {
@@ -393,10 +421,22 @@
     const mid = String(message.mid || '').replace(/\D/g, '');
     if (!mid || !message.values) { sendResponse({ ok: false, error: 'No MID or values.' }); return undefined; }
     if (/^0+$/.test(mid)) { sendResponse({ ok: false, error: 'the MID is 0: the advertiser hasn\'t been created in Awin yet.' }); return undefined; }
-    sendResponse({ ok: true });
-    run({ mid, values: message.values, save: !!message.save, only: message.only, group: message.group }, sender && sender.tab ? sender.tab.id : null)
-      .catch(error => console.error('Moonfill setup failed', error));
-    return undefined;
+    (async () => {
+      // One tool per programme at a time: not while the Internal Review works on (or waits on) this MID.
+      const review = await reviewOn(mid);
+      if (review === 'held') return { ok: false, error: `the Internal Review of MID ${mid} is waiting for you in its panel. Carry on or stop it there first, then start the setup.` };
+      if (review) return { ok: false, error: `the Internal Review is working on MID ${mid}. Let it finish, then start the setup, so the two don't change the same pages at once.` };
+      const token = busy.claim(mid, 'setup');
+      if (!token) {
+        return { ok: false, error: busy.holder(mid) === 'setup' ? `a setup is already running on MID ${mid}. Let it finish first.`
+          : `the Internal Review is working on MID ${mid}. Let it finish, then start the setup, so the two don't change the same pages at once.` };
+      }
+      run({ mid, values: message.values, save: !!message.save, only: message.only, group: message.group }, sender && sender.tab ? sender.tab.id : null)
+        .catch(error => console.error('Moonfill setup failed', error))
+        .finally(() => busy.release(token));
+      return { ok: true };
+    })().then(sendResponse, error => sendResponse({ ok: false, error: String(error.message || error) }));
+    return true;
   });
 
   // The setup's summary for the record's Chatter: handed to Moonfill's own Chatter code, which answers
@@ -411,5 +451,5 @@
     return true;
   });
 
-  globalThis.TCASetupRunner = { run, PAGES, T, RELOAD_FIRST, setEditorInPage, checkSession, onSignInPage, last };   // for tests
+  globalThis.TCASetupRunner = { run, PAGES, T, RELOAD_FIRST, setEditorInPage, checkSession, onSignInPage, lastRuns, busy };   // for tests
 })();

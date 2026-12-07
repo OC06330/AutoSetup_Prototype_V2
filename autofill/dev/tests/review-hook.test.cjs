@@ -179,6 +179,7 @@ test("IR Salesforce update: waits for the shared edit lock, holds it while editi
   w.eval("HTMLElement.prototype.getClientRects = function(){return [1]};");
   const listeners = [];
   w.chrome = { runtime: { onMessage: { addListener: (f) => listeners.push(f) } }, storage: { local: { get: async () => ({}) } } };
+  w.eval(fs.readFileSync(path.join(review, "..", "lock.js"), "utf8"));
   for (const f of ["lib/log.js", "lib/fields.js", "lib/checks.js", "content/salesforce.js"]) w.eval(fs.readFileSync(path.join(review, f), "utf8"));
   w.console.info = () => {}; w.console.warn = () => {}; w.console.error = () => {};
   const html = w.document.documentElement;
@@ -328,4 +329,28 @@ test("IR hook: open() starts the review without Moonfill's button (the floating 
   p = record("https://awin.lightning.force.com/lightning/r/Case/5003X00002abcdeQAA/view");
   assert.equal(p.w.OIRHook.open(), false, "not on a Case page");
   assert.deepEqual(p.sent, []);
+});
+
+test("IR Chatter post: waits for the shared edit lock too, so two posts never type into the box at once", async () => {
+  const dom = new JSDOM(`<html><body><div class="oneContent active"><a data-tab-value="collaborateTab" aria-selected="true">Chatter</a>
+    <div class="forceChatterMessageBodyInputRichTextEditor"><div class="ql-editor" contenteditable="true"></div></div></div></body></html>`,
+    { runScripts: "outside-only", pretendToBeVisual: true, url: `https://awin.lightning.force.com/lightning/r/TSE__c/${REC}/view` });
+  const w = dom.window;
+  w.eval("HTMLElement.prototype.getClientRects = function(){return [1]};");
+  const listeners = [];
+  w.chrome = { runtime: { onMessage: { addListener: (f) => listeners.push(f) } }, storage: { local: { get: async () => ({}) } } };
+  w.eval(fs.readFileSync(path.join(review, "..", "lock.js"), "utf8"));
+  for (const f of ["lib/log.js", "lib/fields.js", "lib/checks.js", "content/salesforce.js"]) w.eval(fs.readFileSync(path.join(review, f), "utf8"));
+  w.console.info = () => {}; w.console.warn = () => {}; w.console.error = () => {};
+  const html = w.document.documentElement;
+  html.dataset.awinEditLock = "chatter-abcd";             // the setup's summary is being posted
+  const seen = [];
+  const watch = setInterval(() => seen.push(html.dataset.awinEditLock || ""), 50);
+  setTimeout(() => { delete html.dataset.awinEditLock; }, 400);
+  const res = await new Promise((r) => listeners.forEach((f) => f({ action: "oirPostChatter", recordId: REC, text: "Internal Review | MID 1" }, {}, r)));
+  clearInterval(watch);
+  assert.ok(seen.slice(0, 5).every((t) => t === "chatter-abcd"), "left the other post's lock alone while waiting");
+  assert.ok(seen.some((t) => /^internal-review-chatter-/.test(t)), "held the lock while posting");
+  assert.equal(res.ok, false, "this mock box can't take text, which is fine here");
+  assert.equal(html.dataset.awinEditLock, undefined, "and let go of the lock afterwards");
 });

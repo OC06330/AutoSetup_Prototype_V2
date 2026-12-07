@@ -159,7 +159,8 @@ function withPromo(text) {
 
 // ---------- job storage (one key per job, so jobs never overwrite each other) ----------
 async function getJobs() {
-  const all = await chrome.storage.local.get(null);
+  // only the scans (autofill/stored.js), not every review stored next to them
+  const all = globalThis.TCAStored ? await TCAStored("moonfillJob_") : await chrome.storage.local.get(null);
   return Object.keys(all).filter((k) => k.startsWith("moonfillJob_")).map((k) => all[k]);
 }
 const saveJob = (job) => chrome.storage.local.set({ [jobKey(job.id)]: job });

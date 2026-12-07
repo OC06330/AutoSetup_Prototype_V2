@@ -180,6 +180,7 @@ function recordPage(posts, details = {}, before = "") {
   const listeners = [];
   w.chrome = { runtime: { onMessage: { addListener: (f) => listeners.push(f) } }, storage: { local: { get: async () => ({}) } } };
   if (before) w.eval(before);
+  w.eval(fs.readFileSync(path.join(review, "..", "lock.js"), "utf8"));
   for (const f of ["lib/log.js", "lib/fields.js", "lib/checks.js", "content/salesforce.js"]) w.eval(fs.readFileSync(path.join(review, f), "utf8"));
   w.console.info = () => {}; w.console.warn = () => {};
   return (msg) => new Promise((res) => listeners.forEach((f) => f(msg, {}, res)));

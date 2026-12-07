@@ -718,7 +718,8 @@ async function record(chrome, scenario = 'success') {
   await new Promise(resolve => dom.window.addEventListener('load', resolve));
   const {window} = dom;
   window.chrome = chrome;
-  for (const f of ['fields.js', 'config.js', 'settings.js', 'templates.js', 'engine.js', 'setup/form.js']) window.eval(read(f));
+  window.goTo = url => dom.reconfigure({url});   // the tests' way to move the page to another address
+  for (const f of ['lock.js', 'fields.js', 'config.js', 'settings.js', 'templates.js', 'engine.js', 'setup/form.js']) window.eval(read(f));
   return window;
 }
 function fakeChrome(site = () => ({error: 'permission'}), session = () => ({signedIn: true})) {
@@ -1496,9 +1497,9 @@ test('runner: Sign in brings the tab showing Awin\'s sign-in to the front; witho
   r.context.chrome.windows = {update: async (id, o) => { shown.push(['window', id, o.focused]); }};
   await r.start({action: 'tcaSetupRun', mid: '1', values: VALUES, save: false});
   await r.done();
-  assert.deepEqual(plain(await r.start({action: 'tcaSetupShowTab', index: 4})), {ok: true});
+  assert.deepEqual(plain(await r.start({action: 'tcaSetupShowTab', mid: '1', index: 4})), {ok: true});
   assert.deepEqual(shown, [[104, true], ['window', 3, true]]);
-  assert.deepEqual(plain(await r.start({action: 'tcaSetupShowTab', index: 99})), {ok: true, opened: true});
+  assert.deepEqual(plain(await r.start({action: 'tcaSetupShowTab', mid: '1', index: 99})), {ok: true, opened: true});
   assert.equal(r.created.at(-1).url, 'https://ui.awin.com/');
   assert.equal(r.created.at(-1).active, true);
 });
@@ -1558,7 +1559,7 @@ test('form: after failed pages, Sign in shows the sign-in tab and Retry failed p
 
   ui.querySelector('.signin-page').click();
   await tick();
-  assert.deepEqual(plain(chrome.messages.at(-1)), {action: 'tcaSetupShowTab', index: 3});
+  assert.deepEqual(plain(chrome.messages.at(-1)), {action: 'tcaSetupShowTab', mid: '123456', index: 3});
 
   const checks = chrome.messages.filter(m => m.action === 'tcaSetupCheckSession').length;
   ui.querySelector('.retry').click();
@@ -1838,4 +1839,106 @@ test('LATAM, form: the Chatter summary gives the Advertiser cost, -1 and the aut
   const empty = await chatterRun({scenario: 'latam', updates: [{index: 2, status: 'saved', message: 'Saved and checked.'}]});
   assert.match(empty.posts()[0].text, /\nDefault commission group: Sale, Percentage, 5%, no advertiser cost entered\n/);
   empty.window.close();
+});
+
+// ---------- One tool per programme, and each setup keeps to its own tabs and record (2026-12-07) ----------
+
+test('runner: no setup while the Internal Review works on, or waits on, the same MID; another MID is fine', async () => {
+  for (const [state, says] of [['running', /Internal Review is working on MID 123456/], ['applying', /Internal Review is working on MID 123456/], ['held', /waiting for you in its panel/]]) {
+    const r = runner(() => ({status: 'saved', message: 'Saved.'}));
+    r.context.chrome.storage = {local: {get: async () => ({oirRun_1: {id: '1', awinId: '123456', state}, other: {awinId: '123456', state: 'running'}})}};
+    const answer = plain(await r.start({action: 'tcaSetupRun', mid: '123456', values: VALUES, save: true}));
+    assert.equal(answer.ok, false, state);
+    assert.match(answer.error, says);
+    assert.equal(r.created.length, 0, 'no tab opened');
+    const other = plain(await r.start({action: 'tcaSetupRun', mid: '654321', values: VALUES, save: true}));
+    assert.equal(other.ok, true, 'another programme can run');
+  }
+  const r = runner(() => ({status: 'saved', message: 'Saved.'}));
+  r.context.chrome.storage = {local: {get: async () => ({oirRun_1: {id: '1', awinId: '123456', state: 'done'}})}};
+  assert.equal(plain(await r.start({action: 'tcaSetupRun', mid: '123456', values: VALUES, save: true})).ok, true, 'a finished review doesn\'t count');
+});
+
+test('runner: a review starting on the MID, or a second setup on it, is refused until the first setup ends', async () => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const r = runner(async () => { await held; return {status: 'saved', message: 'Saved.'}; });
+  assert.equal(plain(await r.start({action: 'tcaSetupRun', mid: '123456', values: VALUES, save: true})).ok, true);
+  const busy = r.context.TCABusy;
+  assert.equal(busy.holder('123456'), 'setup');
+  assert.equal(busy.claim('123456', 'review'), null, 'the review can\'t claim it');
+  const second = plain(await r.start({action: 'tcaSetupRun', mid: '123456', values: VALUES, save: true}));
+  assert.equal(second.ok, false);
+  assert.match(second.error, /a setup is already running on MID 123456/);
+  release();
+  for (let i = 0; i < 300 && busy.holder('123456'); i++) await tick(10);
+  assert.equal(busy.holder('123456'), null, 'let go when the run ended');
+
+  const review = busy.claim('222222', 'review');
+  const refused = plain(await r.start({action: 'tcaSetupRun', mid: '222222', values: VALUES, save: true}));
+  assert.match(refused.error, /Internal Review is working on MID 222222/);
+  busy.release(review);
+});
+
+test('runner: two setups at once on different programmes keep their own tab groups', async () => {
+  const r = runner(async () => { await tick(5); return {status: 'saved', message: 'Saved.'}; });
+  let groups = 0;
+  const into = {};   // group id → the MIDs of the tabs put in it
+  r.context.chrome.tabs.group = async ({groupId, tabIds}) => {
+    const id = groupId || ++groups;
+    for (const t of tabIds) (into[id] = into[id] || new Set()).add(r.created.find(c => c.id === t).url.split('/').pop());
+    return id;
+  };
+  await r.start({action: 'tcaSetupRun', mid: '111111', values: VALUES, save: true}, 7);
+  await r.start({action: 'tcaSetupRun', mid: '222222', values: VALUES, save: true}, 8);
+  for (let i = 0; i < 500 && r.created.length < 20; i++) await tick(10);
+  assert.equal(r.created.length, 20);
+  assert.deepEqual(Object.values(into).map(m => [...m]).sort(), [['111111'], ['222222']], 'each group holds one programme\'s tabs only');
+});
+
+test('page: a tab showing another programme\'s page is neither filled nor saved', async () => {
+  const w = advertiserPage('45');
+  let result = await w.TCASetupFill.fillPage({...VALUES, platformOffer: 'Advanced', validationDays: '30'}, true, '999999');
+  assert.equal(result.status, 'failed');
+  assert.match(result.message, /another programme's page .* not MID 999999's, so nothing was filled/);
+  assert.equal(w.document.getElementById('d1').value, '45', 'left as it was');
+  result = await w.TCASetupFill.fillPage({...VALUES, platformOffer: 'Advanced', validationDays: '30'}, false, '123456');
+  assert.equal(result.status, 'filled', result.message);
+  assert.equal(w.document.getElementById('d1').value, '30');
+  assert.equal(await prejoinOn('123456'), true, 'the MID as advertiserId= counts too');
+  assert.equal(await prejoinOn('1234567'), false, 'a longer MID that only starts the same doesn\'t');
+  assert.equal(await prejoinOn('123456', '/provider/pre-join-publishers'), true, 'no number at all (where Submit lands): let through');
+});
+async function prejoinOn(mid, at = '/provider/pre-join-publishers?advertiserId=123456') {
+  const w = awin(at, '<form><table><tr><td>45628</td><td><input type="checkbox"></td></tr><tr><td>111</td><td><input type="checkbox"></td></tr></table><button type="submit">Submit</button></form>');
+  return (await w.TCASetupFill.fillPage(VALUES, false, mid)).status !== 'failed';
+}
+
+test('form: moved to another record, the setup\'s status change and summary wait until the tab is back on its own record', async () => {
+  const chrome = fakeChrome();
+  const window = await record(chrome);
+  // The mock is a local file: its address is changed to a record's, as Salesforce's would be.
+  const go = id => window.goTo(`https://awin.lightning.force.com/lightning/r/TSE__c/${id}/view`);
+  go('a0COWNRECORD0001');
+  await window.TCASetupForm.open();
+  const ui = formRoot(window);
+  ui.querySelector('.run').click();
+  await tick(30);
+  go('a0COTHERRECORD01');
+  chrome.listener({action: 'tcaSetupProgress', index: 0, status: 'saved', message: 'Saved.'});
+  chrome.listener({action: 'tcaSetupProgress', done: true, summary: '1 saved', needsLook: 0});
+  for (let i = 0; i < 100 && !/go back to this setup's record/.test(ui.querySelector('.chatter').textContent); i++) await tick(20);
+  assert.match(ui.querySelector('.chatter').textContent, /when you go back to this setup's record \(MID 123456\)/);
+  await tick(1200);
+  assert.equal(chrome.messages.filter(m => m.action === 'tcaSetupChatter').length, 0, 'nothing posted on the other record');
+  assert.equal(ui.querySelector('.status').textContent, '', 'the status wasn\'t touched either');
+  // Retry failed pages ends while still away: its summary replaces the one waiting, so only one is posted.
+  chrome.listener({action: 'tcaSetupProgress', done: true, summary: '1 saved', needsLook: 0});
+  await tick(50);
+  go('a0COWNRECORD0001');
+  for (let i = 0; i < 400 && !chrome.messages.some(m => m.action === 'tcaSetupChatter'); i++) await tick(20);
+  await tick(1500);
+  assert.equal(chrome.messages.filter(m => m.action === 'tcaSetupChatter').length, 1, 'posted once back, and only once');
+  assert.equal(chrome.messages.find(m => m.action === 'tcaSetupChatter').recordId, 'a0COWNRECORD0001');
+  window.close();
 });

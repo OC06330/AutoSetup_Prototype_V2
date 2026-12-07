@@ -33,6 +33,7 @@ function page(mode) {
   }));
   const listeners = [];
   w.chrome = { runtime: { onMessage: { addListener: (f) => listeners.push(f) } }, storage: { local: { get: async () => ({}) } } };
+  w.eval(fs.readFileSync(path.join(root, "..", "lock.js"), "utf8"));
   for (const f of ["lib/log.js", "lib/fields.js", "lib/checks.js", "content/salesforce.js"]) w.eval(fs.readFileSync(path.join(root, f), "utf8"));
   w.console.info = () => {}; w.console.warn = () => {};
   const ask = (action) => new Promise((res) => listeners.forEach((f) => f({ action }, {}, res)));
