@@ -122,7 +122,7 @@ Website and landing page: the same name on another country domain (`breggz.com/n
 Everything the extension writes to the console starts with `[Optimus IR]`, so you can filter on that text.
 
 - **On the Salesforce record (F12 → Console):** shows the Chatter post that was read, the inputs taken from it, what is missing, and the record's fields. It also shows every **warning and error of a review** started from that record: page fields not found, failed steps, failed fixes, and Salesforce or Chatter errors.
-- **Service worker** (`chrome://extensions` → Optimus IR → *service worker*): shows the full log, including what each Awin page returned.
+- **Service worker** (`chrome://extensions` or `edge://extensions` → UI_AutoSetup_Prototype → *service worker*): shows the full log, including what each Awin page returned.
 - **Popup → Copy debug log:** copies a run's steps and log, ready to paste into a message.
 
 ## Everything runs in parallel
