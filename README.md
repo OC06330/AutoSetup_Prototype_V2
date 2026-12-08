@@ -145,9 +145,9 @@ You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**
 
 Each tab is marked ✓ saved, ✎ filled, ⏭ skipped or ⚠ needs a look. **Details** under the progress bar lists each page's result, and **Copy results** copies it. A MID of 0 (advertiser not created in Awin yet) can't be run. **Just open the tabs** opens the pages without filling anything, as before.
 
-**Implementation Status.** When a **Run and save** finishes with at least one page saved, the setup does the last step of the procedure for you: on the status path at the top of the record it clicks **Consultation**, then **Mark as Current Implementation Status**. It only does this while the status is **Not Started**, so a record that's further along is never moved back. A cancelled run, a run stopped by an Awin sign-out, and **Fill only** leave the status alone. If the path isn't there, or Salesforce doesn't confirm the change, the box says so and you mark Consultation by hand. The result goes in the Chatter summary.
+**Implementation Status.** When a **Run and save** finishes with at least one page saved, and its summary is posted (see below), the setup does the last step of the procedure for you: on the status path at the top of the record it clicks **Consultation**, then **Mark as Current Implementation Status**. It only does this while the status is **Not Started**, so a record that's further along is never moved back. A cancelled run, a run stopped by an Awin sign-out, and **Fill only** leave the status alone. If the path isn't there, or Salesforce doesn't confirm the change, the box says so and you mark Consultation by hand. The result goes in the Chatter summary.
 
-**Summary in Chatter.** After **Run and save**, if at least one page was saved, a short plain summary is posted to the record's **Chatter**. At the top: the **default commission group** and the **validation period** as they were set (or why not). Then one line of page counts, and only what needs attention: the pages that need a look (and why) and any not started, plus the SingleView Setup and Implementation Status results. After **Retry failed pages**, an updated summary is posted. If the record tab isn't in front when the run ends, it's posted as soon as you come back to it. **Fill only** posts nothing. Posting opens the record's Chatter tab.
+**Summary in Chatter.** After **Run and save**, if at least one page was saved, a short plain summary is posted to the record's **Chatter**. At the top: the **default commission group** and the **validation period** as they were set (or why not). Then one line of page counts, and only what needs attention: the pages that need a look (and why) and any not started, plus the SingleView Setup and Implementation Status results. It's posted straight away only if every page worked. If a page failed, needs a look or wasn't done, nothing is posted yet (and the status isn't moved): click **Retry failed pages**. Once a retry gets every page working, the summary is posted by itself. If pages still don't work after a retry, click **Post anyway?** to post it as it is. If the record tab isn't in front when the run ends, it's posted as soon as you come back to it. **Fill only** posts nothing. Posting opens the record's Chatter tab.
 
 ```
 New Implementation setup for MID 123456 (Accelerate)
@@ -159,7 +159,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.21 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.22 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -328,6 +328,12 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**Setup: the Chatter summary waits until every page has worked (3.0.22, 8 December 2026)**
+- After **Run and save**, the summary is posted to Chatter straight away only if every page worked.
+- If any page failed, needs a look or wasn't done (a cancelled or signed-out run too), nothing is posted yet. Implementation Status isn't moved either. The box says to click **Retry failed pages**.
+- If the retry gets every page working, the summary is posted by itself.
+- If pages still don't work after a retry, a **Post anyway?** button appears. It posts the summary as it is, listing what still needs a look. You can also retry again first.
 
 **The setup and the Internal Review no longer get in each other's way (3.0.21, 7 December 2026)**
 - **One tool per programme at a time.** The setup won't start on a programme while the Internal Review is working on it, or is waiting for you in its panel. The review won't start, or carry on, while the setup is running on it. Each one says why and what to do. Different programmes can still run side by side.

@@ -241,6 +241,7 @@
       <div class="row">
         <button type="button" class="signin-page" hidden>Sign in to Awin</button>
         <button type="button" class="primary retry" hidden>Retry failed pages</button>
+        <button type="button" class="post-anyway" hidden>Post anyway?</button>
         <button type="button" class="copy">Copy results</button><button type="button" class="close">Hide</button>
       </div>
     </div>
@@ -403,7 +404,7 @@
     $('.stop').disabled = false;
     $('.close').textContent = 'Hide';
     $('.current').textContent = 'Starting…';
-    for (const b of ['.signin-page', '.retry', '.signin-box']) $(b).hidden = true;
+    for (const b of ['.signin-page', '.retry', '.signin-box', '.post-anyway']) $(b).hidden = true;
     for (const li of shadow.querySelectorAll('li')) {
       if (!pending.has(Number(li.dataset.index))) continue;
       li.removeAttribute('data-status'); li.querySelector('.icon').textContent = '·'; li.querySelector('.msg').textContent = '';
@@ -538,8 +539,12 @@
       stopFire();
       offerRetry(update);
       // When something was saved (Run and save only): Implementation Status moved on if the run
-      // finished, then a summary for the record's Chatter.
-      if (!update.error && lastRun && lastRun.save && results.some(r => r && r.status === 'saved')) postSummary(update, !update.cancelled && !update.signedOut);
+      // finished, then a summary for the record's Chatter. Only straight away if every page worked:
+      // otherwise it waits for Retry failed pages (see holdSummary).
+      if (!update.error && lastRun && lastRun.save && results.some(r => r && r.status === 'saved')) {
+        const markIt = !update.cancelled && !update.signedOut;
+        if (retryable().length) holdSummary(update, markIt); else postSummary(update, markIt);
+      }
       return;
     }
     const li = shadow.querySelector(`li[data-index="${update.index}"]`);
@@ -713,6 +718,21 @@
     timer = setInterval(check, 1000);
     document.addEventListener('visibilitychange', check);
     stopWaiting = stopWatching;
+  }
+  // Some pages didn't work (failed, need a look, not started or cancelled): nothing goes to Chatter yet,
+  // and Implementation Status isn't moved either. The summary is posted once a retry gets every page
+  // working. If pages still don't work after a retry, "Post anyway?" posts it as it is.
+  function holdSummary(update, markIt) {
+    stopWaiting();   // a summary still waiting from before isn't posted either
+    const button = $('.post-anyway');
+    if (!lastRun.retries) {
+      button.hidden = true;
+      $('.chatter').textContent = '⚠ Some pages didn\'t work, so the summary hasn\'t been posted to Chatter yet. Click Retry failed pages: it\'s posted once every page has worked.';
+      return;
+    }
+    $('.chatter').textContent = '⚠ Some pages still didn\'t work after the retry, so the summary hasn\'t been posted to Chatter. Click Post anyway? to post it as it is.';
+    button.hidden = false;
+    button.onclick = () => { button.hidden = true; postSummary(update, markIt); };
   }
   // Is this tab showing the record with this id? (No id known: assume so.)
   const onRecord = id => !id || (location.pathname.match(/\/TSE__c\/([a-zA-Z0-9]+)/) || [])[1] === id;

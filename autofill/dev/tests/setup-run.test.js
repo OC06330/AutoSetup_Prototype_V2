@@ -961,7 +961,10 @@ test('form: the hidden guy peeks over the small box\'s bar about one run in 20, 
   usual.window.close();
 });
 
-async function chatterRun({save = true, scenario = 'success', updates, done = {summary: '3 saved, 2 skipped, 5 not started', needsLook: 0}, hidden = false, cost = ''} = {}) {
+// A setup run that reports `updates`, then `done`. If pages didn't work, the summary is held until a
+// retry (2026-12-08): with `anyway` (the default) the helper clicks Retry failed pages, the retried pages
+// report the same again, and it clicks Post anyway?, so the summary is posted as before.
+async function chatterRun({save = true, scenario = 'success', updates, done = {summary: '3 saved, 2 skipped, 5 not started', needsLook: 0}, hidden = false, cost = '', anyway = true} = {}) {
   const chrome = fakeChrome();
   const window = await record(chrome, scenario);
   if (hidden) Object.defineProperty(window.document, 'visibilityState', {value: 'hidden', configurable: true});
@@ -970,22 +973,94 @@ async function chatterRun({save = true, scenario = 'success', updates, done = {s
   ui.querySelector('.latam-cost').value = cost;
   ui.querySelector(save ? '.run' : '.fill-only').click();
   await tick(30);
-  for (const u of updates || [
+  updates = updates || [
     {index: 0, status: 'saved', message: 'Saved and checked.'},
     {index: 1, status: 'skipped', message: 'Skipped: comes pre-filled.'},
     {index: 2, status: 'saved', message: 'Saved and checked.'},
     {index: 3, status: 'failed', message: 'The Add Plugin button wasn\'t found.', diagnostics: 'structure'},
     {index: 4, status: 'saved', message: 'Saved.'}
-  ]) chrome.listener({action: 'tcaSetupProgress', ...u});
+  ];
+  for (const u of updates) chrome.listener({action: 'tcaSetupProgress', ...u});
   chrome.listener({action: 'tcaSetupProgress', done: true, ...done});
   await tick(30);
   // Implementation Status is marked first (a few hundred ms on the mock), then the summary is posted.
   // SingleView Setup is set on the record first (Access too), and the end of the run waits for it.
+  const chatter = () => ui.querySelector('.chatter').textContent;
   const svBusy = () => /setting it/.test(ui.querySelector('.sv').textContent);
-  const settled = () => !svBusy() && (/^[✓⚠]|come back/.test(ui.querySelector('.chatter').textContent) || (!ui.querySelector('.chatter').textContent && !ui.querySelector('.status').textContent));
+  const settled = () => !svBusy() && (/^[✓⚠]|come back/.test(chatter()) || (!chatter() && !ui.querySelector('.status').textContent));
   for (let i = 0; i < 300 && !settled(); i++) await tick(20);
+  if (anyway && /hasn't been posted to Chatter yet/.test(chatter())) {
+    ui.querySelector('.retry').click();
+    for (let i = 0; i < 100 && !/^Retrying/.test(ui.querySelector('.current').textContent); i++) await tick(10);
+    const only = chrome.messages.filter(m => m.action === 'tcaSetupRun').at(-1).only;
+    for (const u of updates.filter(u => only.includes(u.index))) chrome.listener({action: 'tcaSetupProgress', ...u});
+    chrome.listener({action: 'tcaSetupProgress', done: true, ...done});
+    await tick(30);
+    if (!ui.querySelector('.post-anyway').hidden) {
+      ui.querySelector('.post-anyway').click();
+      for (let i = 0; i < 300 && !/^✓|^⚠ The summary wasn't|come back|go back/.test(chatter()); i++) await tick(20);
+    }
+  }
   return {chrome, window, ui, posts: () => chrome.messages.filter(m => m.action === 'tcaSetupChatter')};
 }
+
+// The ten pages, all done: the summary is posted straight away.
+const ALL_DONE = Array.from({length: 10}, (x, index) => index === 1 || index === 6
+  ? {index, status: 'skipped', message: 'Skipped: opened only.'} : {index, status: 'saved', message: 'Saved and checked.'});
+
+test('form: a run where every page worked posts its summary straight away', async () => {
+  const {window, ui, posts} = await chatterRun({updates: ALL_DONE, done: {summary: '8 saved, 2 skipped', needsLook: 0}});
+  assert.equal(posts().length, 1);
+  assert.match(posts()[0].text, /^New Implementation setup for MID 123456 \(Access\)\n/);
+  assert.match(posts()[0].text, /\nPages: 8 saved, 2 skipped\.\n/);
+  assert.equal(ui.querySelector('.post-anyway').hidden, true);
+  assert.equal(window.mockStatus(), 'Consultation');
+  window.close();
+});
+
+test('form: when pages fail, nothing is posted until a retry; if they still fail, Post anyway? posts it', async () => {
+  const failing = [...ALL_DONE.slice(0, 3), {index: 3, status: 'failed', message: 'The Add Plugin button wasn\'t found.'}, ...ALL_DONE.slice(4)];
+  const {chrome, window, ui, posts} = await chatterRun({updates: failing, done: {summary: '7 saved, 2 skipped, 1 needs a look', needsLook: 1}, anyway: false});
+  assert.equal(posts().length, 0, 'held');
+  assert.match(ui.querySelector('.chatter').textContent, /Some pages didn't work, so the summary hasn't been posted to Chatter yet\. Click Retry failed pages/);
+  assert.equal(ui.querySelector('.post-anyway').hidden, true, 'no Post anyway? before a retry');
+  assert.equal(ui.querySelector('.retry').hidden, false);
+  assert.equal(window.mockStatus(), 'Not Started', 'Implementation Status waits too');
+
+  // The retry fails again: still nothing posted, and Post anyway? is offered.
+  const again = async update => {
+    ui.querySelector('.retry').click();
+    for (let i = 0; i < 100 && !/^Retrying/.test(ui.querySelector('.current').textContent); i++) await tick(10);
+    assert.deepEqual(plain(chrome.messages.filter(m => m.action === 'tcaSetupRun').at(-1).only), [3]);
+    chrome.listener({action: 'tcaSetupProgress', ...update});
+    chrome.listener({action: 'tcaSetupProgress', done: true});
+    await tick(30);
+  };
+  await again(failing[3]);
+  assert.equal(posts().length, 0);
+  assert.match(ui.querySelector('.chatter').textContent, /still didn't work after the retry.*Post anyway\?/);
+  assert.equal(ui.querySelector('.post-anyway').hidden, false);
+  assert.equal(ui.querySelector('.post-anyway').textContent, 'Post anyway?');
+  ui.querySelector('.post-anyway').click();
+  for (let i = 0; i < 300 && !posts().length; i++) await tick(20);
+  assert.equal(posts().length, 1);
+  assert.match(posts()[0].text, /, after a retry\n/);
+  assert.match(posts()[0].text, /\nNeeds a look: Plugin store/);
+  assert.equal(ui.querySelector('.post-anyway').hidden, true);
+  window.close();
+
+  // A retry that gets every page working posts by itself.
+  const fixed = await chatterRun({updates: failing, done: {needsLook: 1}, anyway: false});
+  fixed.ui.querySelector('.retry').click();
+  for (let i = 0; i < 100 && !/^Retrying/.test(fixed.ui.querySelector('.current').textContent); i++) await tick(10);
+  fixed.chrome.listener({action: 'tcaSetupProgress', index: 3, status: 'saved', message: 'Saved and checked.'});
+  fixed.chrome.listener({action: 'tcaSetupProgress', done: true});
+  for (let i = 0; i < 300 && !fixed.posts().length; i++) await tick(20);
+  assert.equal(fixed.posts().length, 1);
+  assert.match(fixed.posts()[0].text, /, after a retry\n[\s\S]*\nPages: 8 saved, 2 skipped\.\n/);
+  assert.equal(fixed.ui.querySelector('.post-anyway').hidden, true);
+  fixed.window.close();
+});
 
 test('form: after Run and save, a summary of what was done is posted to the record\'s Chatter', async () => {
   const {window, ui, posts} = await chatterRun();
@@ -993,7 +1068,7 @@ test('form: after Run and save, a summary of what was done is posted to the reco
   const lines = posts()[0].text.split('\n');
   // Plain and short: the commission group and validation period first, then only what needs a look.
   assert.deepEqual(lines.slice(0, -1), [
-    'New Implementation setup for MID 123456 (Access)',
+    'New Implementation setup for MID 123456 (Access), after a retry',
     '',
     'Default commission group: Sale, Percentage, 5%',
     'Validation period: not set (Advertiser settings wasn\'t done)',
@@ -1614,7 +1689,7 @@ test('form: the Chatter summary puts the commission group and validation period 
     {index: 8, status: 'saved', message: 'Saved and checked.'}
   ]});
   const lines = posts()[0].text.split('\n');
-  assert.equal(lines[0], 'New Implementation setup for MID 123456 (Advanced)');
+  assert.equal(lines[0], 'New Implementation setup for MID 123456 (Advanced), after a retry');
   assert.equal(lines[2], 'Default commission group: Sale, Percentage, 5%');
   assert.equal(lines[3], 'Validation period: 30 days');
   window.close();
@@ -1925,15 +2000,15 @@ test('form: moved to another record, the setup\'s status change and summary wait
   ui.querySelector('.run').click();
   await tick(30);
   go('a0COTHERRECORD01');
-  chrome.listener({action: 'tcaSetupProgress', index: 0, status: 'saved', message: 'Saved.'});
-  chrome.listener({action: 'tcaSetupProgress', done: true, summary: '1 saved', needsLook: 0});
+  for (const u of ALL_DONE) chrome.listener({action: 'tcaSetupProgress', ...u});   // every page worked
+  chrome.listener({action: 'tcaSetupProgress', done: true, summary: '8 saved, 2 skipped', needsLook: 0});
   for (let i = 0; i < 100 && !/go back to this setup's record/.test(ui.querySelector('.chatter').textContent); i++) await tick(20);
   assert.match(ui.querySelector('.chatter').textContent, /when you go back to this setup's record \(MID 123456\)/);
   await tick(1200);
   assert.equal(chrome.messages.filter(m => m.action === 'tcaSetupChatter').length, 0, 'nothing posted on the other record');
   assert.equal(ui.querySelector('.status').textContent, '', 'the status wasn\'t touched either');
   // Retry failed pages ends while still away: its summary replaces the one waiting, so only one is posted.
-  chrome.listener({action: 'tcaSetupProgress', done: true, summary: '1 saved', needsLook: 0});
+  chrome.listener({action: 'tcaSetupProgress', done: true, summary: '8 saved, 2 skipped', needsLook: 0});
   await tick(50);
   go('a0COWNRECORD0001');
   for (let i = 0; i < 400 && !chrome.messages.some(m => m.action === 'tcaSetupChatter'); i++) await tick(20);

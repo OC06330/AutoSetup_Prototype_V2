@@ -128,11 +128,14 @@ When it's ticked:
 
 ### New Implementation: what are Run and save and Fill only?
 - **Run and save** fills and saves each page, and checks the values stuck. Then it posts a summary to Chatter. If the record's **Implementation Status** is still **Not Started**, it marks it **Consultation**.
+  - Both happen straight away only if every page worked. If a page didn't, they wait for **Retry failed pages**.
+  - If pages still don't work after a retry, **Post anyway?** posts the summary as it is.
 - **Fill only** fills each page and saves nothing, so you check and save each page yourself.
 
 ### New Implementation: what if a page goes wrong?
 - That page is marked **⚠ needs a look** and left open, unsaved, and the run carries on with the next page.
 - **Retry failed pages** redoes only the pages that didn't work.
+- The Chatter summary waits until the pages work after a retry. If they still don't, **Post anyway?** posts it as it is.
 - The red **✕** stops the setup at once, even partway through a page.
 - If Awin signs you out during a run, the setup stops and offers **Sign in to Awin**.
 

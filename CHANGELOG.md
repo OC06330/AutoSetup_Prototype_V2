@@ -2,6 +2,12 @@
 
 What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
 
+**Setup: the Chatter summary waits until every page has worked (3.0.22, 8 December 2026)**
+- After **Run and save**, the summary is posted to Chatter straight away only if every page worked.
+- If any page failed, needs a look or wasn't done (a cancelled or signed-out run too), nothing is posted yet. Implementation Status isn't moved either. The box says to click **Retry failed pages**.
+- If the retry gets every page working, the summary is posted by itself.
+- If pages still don't work after a retry, a **Post anyway?** button appears. It posts the summary as it is, listing what still needs a look. You can also retry again first.
+
 **The setup and the Internal Review no longer get in each other's way (3.0.21, 7 December 2026)**
 - **One tool per programme at a time.** The setup won't start on a programme while the Internal Review is working on it, or is waiting for you in its panel. The review won't start, or carry on, while the setup is running on it. Each one says why and what to do. Different programmes can still run side by side.
 - **Each setup page checks it's on the right programme.** Before filling, and again just before Save, the page makes sure its address is for the setup's MID. If it isn't, nothing is saved, and the page is marked ⚠.
