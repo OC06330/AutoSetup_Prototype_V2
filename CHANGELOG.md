@@ -2,6 +2,14 @@
 
 What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
 
+**Setup: LATAM steps for Accelerate and Advanced only (3.0.23, 8 December 2026)**
+- The LATAM steps are now only for **Accelerate** and **Advanced** programmes:
+  - the Advertiser cost on page 3;
+  - unticking Enable Transaction Query Autovalidation on page 6;
+  - -1 on page 9.
+- An **Access** programme in a LATAM country is set up as usual, with its Auto validation period + 7 on page 9. The setup box shows no LATAM tickbox for it, only a line saying why.
+- The Internal Review follows the same rule. For an Access programme in a LATAM country it expects the usual + 7, not -1.
+
 **Setup: the Chatter summary waits until every page has worked (3.0.22, 8 December 2026)**
 - After **Run and save**, the summary is posted to Chatter straight away only if every page worked.
 - If any page failed, needs a look or wasn't done (a cancelled or signed-out run too), nothing is posted yet. Implementation Status isn't moved either. The box says to click **Retry failed pages**.

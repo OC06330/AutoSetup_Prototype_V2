@@ -561,9 +561,11 @@
     // ===== Migrated advertiser settings =====
     const V = inputs.validationDays;
     // the setup note's value, as the setup set it in Awin, comes first (the source of truth); then the LATAM
-    // rule (autofill/config.js: always -1, from the record's "Country of the program"); then the contract's
+    // rule (autofill/config.js: always -1, from the record's "Country of the program", Accelerate and
+    // Advanced only); then the contract's
     const setDays = Number.isInteger(inputs.validationTarget) ? inputs.validationTarget : null;
-    const latam = !!(root.TCA_CONFIG && root.TCA_CONFIG.latam && root.TCA_CONFIG.latam.matches(sf && sf.country));
+    const L = root.TCA_CONFIG && root.TCA_CONFIG.latam;
+    const latam = !!(L && L.offers.includes(offer) && L.matches(sf && sf.country));
     const expDays = setDays !== null ? setDays : latam ? -1 : !offer || !Number.isInteger(V) ? null : isAccess ? V + 7 : V === 0 ? -1 : V;
     const rule = setDays !== null ? `as the setup set it${Number.isInteger(V) ? ` (${V} days in the contract)` : ""}`
       : latam ? `LATAM programme (${sf.country}): always -1`

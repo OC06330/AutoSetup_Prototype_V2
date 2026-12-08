@@ -712,7 +712,7 @@
         const days = fieldByLabel('Validation Period Days', 'input');
         if (!approval) fail('"Approval of Publishers Joining" not found on the page.');
         if (!days) fail('"Validation Period Days" not found on the page.');
-        // LATAM: always -1, whatever the record or the page says (Access included).
+        // LATAM (Accelerate and Advanced only; the setup box never sends it for Access): always -1.
         if (v.latam) {
           chooseNative(approval, v.approval, 'Approval of Publishers Joining');
           await setText(days, LATAM.validationDays, 'Validation Period Days');

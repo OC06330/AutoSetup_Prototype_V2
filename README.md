@@ -133,13 +133,13 @@ You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**
 | Advertiser settings | Manual Approval, Validation Period Days |
 | Pre-join publishers | Publishers 45628 and 111, retried up to 5 times if the page shows an error |
 
-**LATAM programmes.** The setup box has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America (Mexico, Central or South America; mainland only for now), and you can change it before starting. When it's ticked, the setup does three extra things:
+**LATAM programmes (Accelerate and Advanced only).** The setup box has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America (Mexico, Central or South America; mainland only for now) and the Platform Offer is **Accelerate** or **Advanced**. You can change it before starting. An **Access** programme is always set up as usual, wherever it is: the box shows no tickbox for it, only a line saying why. When it's ticked, the setup does three extra things:
 
 | Page | LATAM only |
 |---|---|
 | Commission groups (page 3) | The **Advertiser cost** you type in the setup box goes in the box next to Publisher Commission. Left empty, the page is filled without it and the results say so |
 | Account details (page 6) | **Enable Transaction Query Autovalidation** is unticked |
-| Advertiser settings (page 9) | **Validation Period Days** is always **-1**, Access included. The record's Auto validation period isn't needed |
+| Advertiser settings (page 9) | **Validation Period Days** is always **-1**. The record's Auto validation period isn't needed |
 
 **Signed out during a run.** If a page lands on Awin's sign-in instead, it's marked ⚠ and the box offers **Sign in to Awin**, which brings that tab to the front so you can sign in there. If Awin has signed you out altogether, the setup stops rather than failing every page after it. Either way, **Retry failed pages** then redoes only the pages that didn't work (and those not started), in their own tabs, after checking you're signed in again.
 
@@ -159,7 +159,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.22 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.23 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -328,6 +328,14 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**Setup: LATAM steps for Accelerate and Advanced only (3.0.23, 8 December 2026)**
+- The LATAM steps are now only for **Accelerate** and **Advanced** programmes:
+  - the Advertiser cost on page 3;
+  - unticking Enable Transaction Query Autovalidation on page 6;
+  - -1 on page 9.
+- An **Access** programme in a LATAM country is set up as usual, with its Auto validation period + 7 on page 9. The setup box shows no LATAM tickbox for it, only a line saying why.
+- The Internal Review follows the same rule. For an Access programme in a LATAM country it expects the usual + 7, not -1.
 
 **Setup: the Chatter summary waits until every page has worked (3.0.22, 8 December 2026)**
 - After **Run and save**, the summary is posted to Chatter straight away only if every page worked.

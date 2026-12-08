@@ -53,7 +53,9 @@
     else if (commission.commissionProblem) missing.push(R.commissionAmount);
     const validationDays = (field(R.validationPeriod).match(/\d+/) || [''])[0];
     const country = cfg.latam ? field(cfg.latam.countryLabel) : '';
-    const latam = !!cfg.latam && cfg.latam.matches(country);   // the record's "Country of the program", as Moonfill reads it
+    // The record's "Country of the program", as Moonfill reads it. Not for Access (LATAM steps are for
+    // Accelerate and Advanced only); an offer still to be entered by hand is checked again at the start.
+    const latam = !!cfg.latam && cfg.latam.matches(country) && (!platformOffer || cfg.latam.offers.includes(platformOffer));
     if (!validationDays && !latam) missing.push(R.validationPeriod);   // LATAM: always -1, so not needed
 
     const values = {
@@ -314,12 +316,18 @@
       ? `The record is missing details the setup needs:\n• ${record.missing.join('\n• ')}${record.core ? '\nThe setup can run with them entered by hand.' : '\nThe pages that need them will be flagged, or enter them by hand.'}`
       : record.note;
     $('.tabs-only').disabled = !mid || notCreatedYet(mid);
-    $('.latam').hidden = blocked.length > 0;
+    // An Access programme gets no LATAM steps: the box only says why, and only for a LATAM country.
+    const offer = record.values.platformOffer;
+    const notForOffer = !!offer && !latamOffer(offer);
+    $('.latam').hidden = blocked.length > 0 || (notForOffer && !cfg.latam.matches(record.country));
+    $('.latam .tick').hidden = notForOffer;
     $('.latam-tick').checked = record.latam;
     $('.latam-cost').value = '';
-    $('.latam-why').textContent = record.country
-      ? `Country of the program: ${record.country}${record.latam ? ' (LATAM)' : ''}.`
-      : 'Country of the program is empty on the record: tick this for a LATAM programme.';
+    $('.latam-why').textContent = notForOffer
+      ? `Country of the program: ${record.country}. This is an ${offer} programme, so it's set up as usual: the LATAM steps are only for ${cfg.latam.offers.join(' and ')}.`
+      : record.country
+        ? `Country of the program: ${record.country}${record.latam ? ' (LATAM)' : ''}.`
+        : 'Country of the program is empty on the record: tick this for a LATAM programme.';
     showLatam();
     $('.session').hidden = blocked.length > 0;
     updateButtons();
@@ -346,9 +354,11 @@
     $('.latam .cost').hidden = !on;
     $('.latam-rules').hidden = !on;
   }
-  // What the LATAM block adds to the run's values.
-  function latamValues() {
-    if (!$('.latam-tick').checked) return { latam: false, advertiserCost: '' };
+  // Do the LATAM steps apply to this offer? (Accelerate and Advanced only.)
+  const latamOffer = offer => cfg.latam.offers.includes(offer);
+  // What the LATAM block adds to the run's values. Never LATAM for Access, even if ticked.
+  function latamValues(offer) {
+    if (!$('.latam-tick').checked || !latamOffer(offer)) return { latam: false, advertiserCost: '' };
     const cost = String($('.latam-cost').value).trim();
     return { latam: true, advertiserCost: number(cost) || cost };
   }
@@ -367,7 +377,7 @@
     if (shopping) await shopping;   // the Website URL may change for Shopify stores, and Access's query string
     // Details entered by hand for the same site keep the site check's platform result.
     if (values !== record.values && values.landingPage === record.values.landingPage && 'ecommerce' in record.values) values = { ...values, ecommerce: record.values.ecommerce };
-    values = { ...values, ...latamValues() };
+    values = { ...values, ...latamValues(values.platformOffer) };
     const group = record.signedProduct || '';
     const answer = await ask({ action: 'tcaSetupRun', mid, values, save, group });
     if (!answer.ok) { $(manualForm().hidden ? '.error' : '.manual-error').textContent = `The setup couldn't start: ${answer.error}`; updateButtons(); return; }
@@ -813,8 +823,9 @@
 
   function manualValues() {
     const names = ['websiteUrl', 'landingPage', 'platformOffer', 'transactionType', 'commissionType', 'publisherCommission', 'approval', 'validationDays'];
-    const latam = $('.latam-tick').checked;   // LATAM: Validation Period Days is always -1, so it isn't needed
     const v = Object.fromEntries(names.map(name => [name, String(manualField(name).value).trim()]));
+    // LATAM (Accelerate and Advanced only): Validation Period Days is always -1, so it isn't needed.
+    const latam = $('.latam-tick').checked && latamOffer(v.platformOffer);
     const empty = names.filter(name => !v[name] && !(latam && name === 'validationDays')).map(name => manualField(name).closest('label').firstChild.textContent.trim());
     if (empty.length) throw new Error(`Please fill in: ${empty.join(', ')}.`);
     for (const name of ['websiteUrl', 'landingPage']) if (!/^https?:\/\/[^\s/]+\.[^\s]+$/i.test(v[name])) throw new Error(`${name === 'websiteUrl' ? 'Website URL' : 'Landing Page'} must be a full web address starting with https://.`);

@@ -87,7 +87,9 @@ globalThis.TCA_CONFIG = {
   // (the field Moonfill reads) and ticks "LATAM programme" in its box to match; the TC can change it.
   // For LATAM: page 3 also gets the Advertiser cost typed in the box, page 6 has Enable Transaction
   // Query Autovalidation unticked, and page 9's Validation Period Days is always -1.
+  // Only for Accelerate and Advanced programmes (the user's rule, 2026-12-08): Access is set up as usual.
   latam: {
+    offers: ['Accelerate', 'Advanced'],
     countryLabel: 'Country of the program',
     countries: ['Mexico', 'Guatemala', 'Belize', 'El Salvador', 'Honduras', 'Nicaragua', 'Costa Rica', 'Panama',
       'Colombia', 'Venezuela', 'Ecuador', 'Peru', 'Bolivia', 'Brazil', 'Brasil', 'Paraguay', 'Chile', 'Argentina',

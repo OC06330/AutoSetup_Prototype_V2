@@ -119,12 +119,14 @@ The ten Awin UI setup pages, from the record's Landing Page URL, Platform Offer,
 It also sets the record's **SingleView Setup** section: MasterTag Enabled and New for Accelerate and Advanced, SV not activated for Access.
 
 ### New Implementation: what's different for LATAM programmes?
-The setup box has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Mexico, Central America or South America. Caribbean islands don't count for now. You can tick or untick it before you start.
+The LATAM steps are only for **Accelerate** and **Advanced** programmes. An **Access** programme is set up as usual, even in a LATAM country.
+
+The setup box has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Mexico, Central America or South America, and the offer is Accelerate or Advanced. Caribbean islands don't count for now. You can tick or untick it before you start.
 
 When it's ticked:
 - Type the **Advertiser cost** in the box that appears. It goes on page 3, next to Publisher Commission. If you leave it empty, page 3 is filled without it, and you add it yourself.
 - Page 6: **Enable Transaction Query Autovalidation** is unticked.
-- Page 9: **Validation Period Days** is set to **-1**, for every offer.
+- Page 9: **Validation Period Days** is set to **-1**.
 
 ### New Implementation: what are Run and save and Fill only?
 - **Run and save** fills and saves each page, and checks the values stuck. Then it posts a summary to Chatter. If the record's **Implementation Status** is still **Not Started**, it marks it **Consultation**.

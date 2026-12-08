@@ -291,17 +291,21 @@ test("Deduplication Parameter = parameter name, Channel parameters implemented =
   assert.equal(r.changes.find((c) => c.target === "append").to, "sv1=x&utm_source=awin");
 });
 
-test("LATAM: with no setup note, the review expects -1 from the record's country, and leaves Awin's -1 alone", () => {
+test("LATAM: with no setup note, the review expects -1 from the record's country (Accelerate and Advanced only), and leaves Awin's -1 alone", () => {
   require("../../config.js");   // the LATAM rule lives in config.js, shared with the setup
   try {
     const latamUi = () => { const u = ui(); u.migrated = page({ validationDays: "-1", manualApproval: true }); return u; };
-    for (const [country, offer] of [["Mexico", "Accelerate"], ["Brasil", "Access"], ["CO", "Advanced"]]) {
+    for (const [country, offer] of [["Mexico", "Accelerate"], ["Brasil", "Advanced"], ["CO", "Advanced"]]) {
       const r = run({ sf: { ...sf, country }, inputs: { ...inputs, offerOverride: offer }, ui: latamUi() });
       const days = row(r, "Validation Period Days");
       assert.equal(days.result, "pass", `${country}: ${JSON.stringify(days)}`);
       assert.equal(days.expected, "-1");
       assert.equal(ch(r, "validationDays"), undefined, `${country}: no change planned`);
     }
+    // Access in Mexico: the LATAM rule is for Accelerate and Advanced only, so Access's 30 + 7 is expected.
+    const access = run({ sf: { ...sf, country: "Mexico" }, inputs: { ...inputs, offerOverride: "Access" }, ui: latamUi() });
+    assert.equal(row(access, "Validation Period Days").expected, "37");
+    assert.equal(ch(access, "validationDays").to, "37");
     const uk = run({ sf: { ...sf, country: "United Kingdom" }, ui: latamUi() });
     assert.equal(row(uk, "Validation Period Days").result, "fail", "not LATAM: the contract's 30 is still expected");
     assert.equal(ch(uk, "validationDays").to, "30");

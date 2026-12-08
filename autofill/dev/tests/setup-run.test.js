@@ -1807,8 +1807,8 @@ test('LATAM, account details: the background check also needs Transaction Query 
   assert.equal(await says(page(true), VALUES), true, 'not LATAM: not looked at');
 });
 
-test('LATAM, advertiser settings: Validation Period Days is always -1, Access or not, whatever was there', async () => {
-  for (const [offer, was] of [['Advanced', '45'], ['Access', '60'], ['Access', ''], ['Accelerate', '-1']]) {
+test('LATAM, advertiser settings: Validation Period Days is always -1, whatever was there', async () => {
+  for (const [offer, was] of [['Advanced', '45'], ['Accelerate', '60'], ['Advanced', ''], ['Accelerate', '-1']]) {
     const values = {...LATAM_VALUES, platformOffer: offer, approval: 'Manual Approval', validationDays: '30'};
     const w = advertiserPage(was);
     const result = await fill(w, values);
@@ -1823,7 +1823,7 @@ test('LATAM, advertiser settings: Validation Period Days is always -1, Access or
 
 test('LATAM, form: a Mexican programme is ticked as LATAM, its Advertiser cost box shows, and both go to the run', async () => {
   const chrome = fakeChrome();
-  const window = await record(chrome, 'latam');
+  const window = await record(chrome, 'latam+advanced');
   await window.TCASetupForm.open();
   const ui = formRoot(window);
   assert.equal(ui.querySelector('.latam').hidden, false);
@@ -1842,7 +1842,7 @@ test('LATAM, form: a Mexican programme is ticked as LATAM, its Advertiser cost b
 
 test('LATAM, form: other countries aren\'t ticked; the tick box can be changed either way before starting', async () => {
   let chrome = fakeChrome();
-  let window = await record(chrome);
+  let window = await record(chrome, 'advanced');
   await window.TCASetupForm.open();
   let ui = formRoot(window);
   assert.equal(ui.querySelector('.latam-tick').checked, false);
@@ -1858,7 +1858,7 @@ test('LATAM, form: other countries aren\'t ticked; the tick box can be changed e
   assert.deepEqual([run.values.latam, run.values.advertiserCost], [true, ''], 'LATAM with no cost entered');
 
   chrome = fakeChrome();
-  window = await record(chrome, 'latam');
+  window = await record(chrome, 'latam+advanced');
   await window.TCASetupForm.open();
   ui = formRoot(window);
   ui.querySelector('.latam-cost').value = '3';
@@ -1869,13 +1869,13 @@ test('LATAM, form: other countries aren\'t ticked; the tick box can be changed e
   run = chrome.messages.find(m => m.action === 'tcaSetupRun');
   assert.deepEqual([run.values.latam, run.values.advertiserCost], [false, ''], 'unticked: not LATAM, cost dropped');
 
-  window = await record(fakeChrome(), 'no-country');
+  window = await record(fakeChrome(), 'no-country+advanced');
   await window.TCASetupForm.open();
   assert.match(formRoot(window).querySelector('.latam-why').textContent, /Country of the program is empty/);
 });
 
 test('LATAM, form: the country is read as Moonfill reads it: names with or without accents, long forms, or codes; mainland only', async () => {
-  const window = await record(fakeChrome());
+  const window = await record(fakeChrome(), 'advanced');
   const label = [...window.document.querySelectorAll('.test-id__field-label')].find(l => l.textContent === 'Country of the program');
   const value = label.closest('records-record-layout-item').querySelector('.test-id__field-value');
   const latam = country => { value.textContent = country; return window.TCASetupForm.readRecord().latam; };
@@ -1886,7 +1886,7 @@ test('LATAM, form: the country is read as Moonfill reads it: names with or witho
 });
 
 test('LATAM, form: Auto validation period isn\'t needed from the record (it\'s always -1)', async () => {
-  const window = await record(fakeChrome(), 'latam');
+  const window = await record(fakeChrome(), 'latam+advanced');
   const label = [...window.document.querySelectorAll('.test-id__field-label')].find(l => l.textContent === 'Auto validation period');
   label.closest('records-record-layout-item').querySelector('.test-id__field-value').textContent = '';
   assert.deepEqual(plain(window.TCASetupForm.readRecord().missing), []);
@@ -1897,7 +1897,7 @@ test('LATAM, form: the Chatter summary gives the Advertiser cost, -1 and the aut
   const require = createRequire(import.meta.url);
   require('../../review/lib/fields.js');
   const C = require('../../review/lib/checks.js');
-  const {window, posts} = await chatterRun({scenario: 'latam', cost: '2.5', updates: [
+  const {window, posts} = await chatterRun({scenario: 'latam+advanced', cost: '2.5', updates: [
     {index: 2, status: 'saved', message: 'Saved and checked.'},
     {index: 5, status: 'saved', message: 'Saved and checked.'},
     {index: 8, status: 'saved', message: 'Saved and checked.'}
@@ -1911,9 +1911,35 @@ test('LATAM, form: the Chatter summary gives the Advertiser cost, -1 and the aut
   assert.equal(note.inputs.commissionValue, '5');
   window.close();
 
-  const empty = await chatterRun({scenario: 'latam', updates: [{index: 2, status: 'saved', message: 'Saved and checked.'}]});
+  const empty = await chatterRun({scenario: 'latam+advanced', updates: [{index: 2, status: 'saved', message: 'Saved and checked.'}]});
   assert.match(empty.posts()[0].text, /\nDefault commission group: Sale, Percentage, 5%, no advertiser cost entered\n/);
   empty.window.close();
+});
+
+test('LATAM, form: an Access programme in Mexico is set up as usual (the LATAM steps are for Accelerate and Advanced only)', async () => {
+  const chrome = fakeChrome();
+  const window = await record(chrome, 'latam');   // Access, Country of the program: Mexico
+  assert.equal(window.TCASetupForm.readRecord().latam, false);
+  await window.TCASetupForm.open();
+  const ui = formRoot(window);
+  assert.equal(ui.querySelector('.latam').hidden, false, 'the box says why');
+  assert.equal(ui.querySelector('.latam .tick').hidden, true, 'no tickbox');
+  assert.equal(ui.querySelector('.latam-tick').checked, false);
+  assert.equal(ui.querySelector('.latam .cost').hidden, true);
+  assert.equal(ui.querySelector('.latam-why').textContent, 'Country of the program: Mexico. This is an Access programme, so it\'s set up as usual: the LATAM steps are only for Accelerate and Advanced.');
+  ui.querySelector('.latam-tick').checked = true;   // even if it were ticked, Access is never LATAM
+  ui.querySelector('.run').click();
+  await tick(30);
+  const run = chrome.messages.find(m => m.action === 'tcaSetupRun');
+  assert.deepEqual([run.values.latam, run.values.advertiserCost, run.values.validationDays], [false, '', '30']);
+  // Its Auto validation period is needed, as for any Access programme.
+  const label = [...window.document.querySelectorAll('.test-id__field-label')].find(l => l.textContent === 'Auto validation period');
+  label.closest('records-record-layout-item').querySelector('.test-id__field-value').textContent = '';
+  assert.deepEqual(plain(window.TCASetupForm.readRecord().missing), ['Auto validation period']);
+  // An Access programme outside LATAM shows no LATAM box at all.
+  const uk = await record(fakeChrome());
+  await uk.TCASetupForm.open();
+  assert.equal(formRoot(uk).querySelector('.latam').hidden, true);
 });
 
 // ---------- One tool per programme, and each setup keeps to its own tabs and record (2026-12-07) ----------
