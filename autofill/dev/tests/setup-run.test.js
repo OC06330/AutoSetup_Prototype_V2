@@ -412,10 +412,13 @@ test('after Save, an error on the page is reported as failed', async () => {
 // An ag-Grid like Awin's commission groups: headings with col-ids; cells only become editable after
 // "Edit Commission Groups", and then open an editor on double-click: a popup list for the two
 // dropdown columns, an inline box for Publisher Commission (Enter commits).
-function agGridPage({add = false, rows = 1, commitKey = 'Enter', till = false, cost = false} = {}) {
+// dropdown: 'popup' (a list shows at once), 'picker' (ag-Grid's select editor: a dropdown field in the cell,
+// its list shows only when clicked; Enter closes it unchanged), 'rich' (a popup with a search box, its
+// options drawn a moment later). start: what the dropdown cells show first, e.g. {type: 'Fixed'}.
+function agGridPage({add = false, rows = 1, commitKey = 'Enter', till = false, cost = false, dropdown = 'popup', start = {}} = {}) {
   const cols = [['name', 'Name'], ['desc', 'Description'], ['code', 'Group code'], ['txn', 'Transaction Type'], ['type', 'Commission Type'], ['rate', 'Publisher Commission']];
   if (cost) cols.push(['cost', 'Advertiser Cost']);
-  const row = i => `<div class="ag-row" role="row" row-index="${i}">${cols.map(([id], c) => `<div class="ag-cell" role="gridcell" col-id="${id}" aria-colindex="${c + 1}">${id === 'name' ? 'Default' : ''}</div>`).join('')}</div>`;
+  const row = i => `<div class="ag-row" role="row" row-index="${i}">${cols.map(([id], c) => `<div class="ag-cell" role="gridcell" col-id="${id}" aria-colindex="${c + 1}">${id === 'name' ? 'Default' : start[id] || ''}</div>`).join('')}</div>`;
   return awin('/commission-manager/us/awin/merchant/123456/commission-groups', `
     ${add ? '<button type="button" class="btn btn-add" id="add">Add Default Commission Group</button>' : '<button type="button" class="btn btn-add" id="edit">Edit Commission Groups</button>'}
     <div class="ag-root-wrapper"><div class="ag-root">
@@ -425,10 +428,36 @@ function agGridPage({add = false, rows = 1, commitKey = 'Enter', till = false, c
   `window.editable = false; const options = {txn: ['Sale', 'Lead'], type: ['Fixed', 'Percentage']};
    const editBtn = document.getElementById('edit'); if (editBtn) editBtn.addEventListener('click', () => { window.editable = true; });
    const addBtn = document.getElementById('add'); if (addBtn) addBtn.addEventListener('click', () => { window.editable = true; document.getElementById('body').insertAdjacentHTML('beforeend', ${JSON.stringify(row(0))}); });
+   const dropdown = ${JSON.stringify(dropdown)};
+   const stopEdit = (cell, value) => { cell.classList.remove('ag-cell-inline-editing', 'ag-cell-popup-editing'); cell.textContent = value; document.querySelectorAll('.ag-popup').forEach(p => p.remove()); };
+   const optionList = id => options[id].map(o => '<div class="ag-list-item ag-select-list-item" role="option"><span>' + o + '</span></div>').join('');
+   // While a dropdown is open for editing, Enter closes it and keeps what it had.
+   document.addEventListener('keydown', e => {
+     const cell = e.target.closest && e.target.closest('.ag-cell.ag-cell-inline-editing, .ag-cell.ag-cell-popup-editing');
+     if (cell && e.key === 'Enter' && cell.dataset.was !== undefined && dropdown !== 'popup') stopEdit(cell, cell.dataset.was);
+   });
    document.addEventListener('dblclick', e => {
      const cell = e.target.closest('.ag-cell'); if (!cell || !window.editable) return;
      const id = cell.getAttribute('col-id');
-     if (options[id]) {
+     if (options[id] && dropdown === 'picker') {
+       if (cell.classList.contains('ag-cell-inline-editing')) return;
+       cell.dataset.was = cell.textContent;
+       cell.classList.add('ag-cell-inline-editing');
+       cell.innerHTML = '<div class="ag-cell-edit-wrapper"><div class="ag-cell-editor ag-select"><div class="ag-picker-field-wrapper" role="combobox" tabindex="0"><div class="ag-picker-field-display">' + cell.dataset.was + '</div></div></div></div>';
+       cell.querySelector('.ag-picker-field-wrapper').addEventListener('click', () => {
+         if (document.querySelector('.ag-popup')) return;
+         document.body.insertAdjacentHTML('beforeend', '<div class="ag-popup"><div class="ag-select-list" role="listbox">' + optionList(id) + '</div></div>');
+         document.querySelector('.ag-select-list').addEventListener('click', ev => { const item = ev.target.closest('.ag-list-item'); if (item) stopEdit(cell, item.textContent); });
+       });
+     } else if (options[id] && dropdown === 'rich') {
+       if (cell.classList.contains('ag-cell-popup-editing')) return;
+       cell.dataset.was = cell.textContent;
+       cell.classList.add('ag-cell-popup-editing');
+       document.body.insertAdjacentHTML('beforeend', '<div class="ag-popup"><div class="ag-popup-editor"><div class="ag-rich-select"><div class="ag-rich-select-value"><input type="text" class="ag-input-field-input"></div><div class="ag-rich-select-list"></div></div></div></div>');
+       const list = document.querySelector('.ag-rich-select-list');
+       setTimeout(() => { list.innerHTML = options[id].map(o => '<div class="ag-rich-select-row" role="option">' + o + '</div>').join(''); }, 300);
+       list.addEventListener('click', ev => { const item = ev.target.closest('.ag-rich-select-row'); if (item) stopEdit(cell, item.textContent); });
+     } else if (options[id]) {
        cell.classList.add('ag-cell-popup-editing');
        document.body.insertAdjacentHTML('beforeend', '<div class="ag-popup-editor">' + options[id].map(o => '<div class="ag-list-item">' + o + '</div>').join('') + '</div>');
        document.querySelector('.ag-popup-editor').addEventListener('click', ev => { const item = ev.target.closest('.ag-list-item'); if (!item) return; cell.textContent = item.textContent; cell.classList.remove('ag-cell-popup-editing'); ev.currentTarget.remove(); });
@@ -449,6 +478,25 @@ test('commission groups (ag-Grid): Edit Commission Groups, then each cell is ope
   assert.deepEqual(agValues(w), ['Sale', 'Percentage', '7.50%']);
   assert.match(result.message, /Transaction Type set to "Sale", Commission Type set to "Percentage", Publisher commission set to "7\.5"/);
   assert.deepEqual([...w.document.querySelectorAll('.ag-cell')].slice(0, 3).map(c => c.textContent), ['Default', '', ''], 'the first three cells are left alone');
+});
+
+test('commission groups (ag-Grid): a row on Fixed / Lead is changed by double-clicking each cell and picking from its dropdown', async () => {
+  for (const dropdown of ['picker', 'rich', 'popup']) {
+    const w = agGridPage({dropdown, start: {txn: 'Lead', type: 'Fixed'}});
+    const result = await fill(w);
+    assert.equal(result.status, 'filled', `${dropdown}: ${result.message} ${result.diagnostics || ''}`);
+    assert.deepEqual(agValues(w), ['Sale', 'Percentage', '7.50%'], dropdown);
+    assert.match(result.message, /Transaction Type set to "Sale", Commission Type set to "Percentage"/, dropdown);
+    assert.equal(w.document.querySelector('.ag-popup'), null, `${dropdown}: the dropdown is closed`);
+    assert.equal(w.document.querySelector('.ag-cell-inline-editing, .ag-cell-popup-editing'), null, `${dropdown}: no cell left editing`);
+  }
+});
+
+test('commission groups (ag-Grid): a dropdown without the wanted option says which options it has', async () => {
+  const w = agGridPage({dropdown: 'picker', start: {type: 'Fixed'}});
+  const result = await fill(w, {...VALUES, transactionType: 'Sale', commissionType: 'Tiered'});
+  assert.equal(result.status, 'failed');
+  assert.match(result.message, /"Commission Type": the dropdown has no "Tiered" option\. Options shown: Fixed, Percentage\./);
 });
 
 test('commission groups (ag-Grid): on a new programme, Add Default Commission Group adds the row that is filled', async () => {

@@ -159,7 +159,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.23 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.24 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -171,7 +171,7 @@ While the setup runs, the **Awin logo** at the front of the progress bar is a li
 1. The MID comes from the record, and the panel checks you're signed in to Awin (**Sign in to Awin** if not).
 2. It reads the record's **marketing checklist** first, the same fields the setup reads: Platform Offer, Commission type and Commission Amount, and Auto validation period. The **setup's own Chatter note** ("New Implementation setup for MID …") is the backup for anything the checklist doesn't say. The note also tells the review which setup pages needed a look, and its validation value stands when it matches the record ("already set, kept" on Access). A post titled **Implementation Checklist** fills what neither says (the contract's publisher approval; otherwise approval is manual, as the setup sets it). The tracking fee is optional. Anything missing gets a small form, and any differences between the sources are shown in the panel. If you know the details aren't there, **Enter the details by hand** opens every field at once and stops the Chatter search. **Run Internal Review** is never greyed out: clicked early, it says what's missing, or starts by itself as soon as the record has been read.
 3. **Run Internal Review** reads 11 Awin UI pages in a collapsed **IR <MID>** tab group (each tab closes as soon as it's done), all at once where it can, runs the checks and fixes what it may: dedup pair in the query string append, awc, accepted domains (Shopify's myshopify domain too), SingleView, mobile tracking, test publishers 111 and 45628, validation period and manual approval. Each fix is saved and read back.
-4. It deletes the programme's test transactions, last, once everything else is done. If the report has anything for a person to check (a fix that didn't stick, a **To check**, a page not checked, or a test transaction that isn't in Tracking diagnosis), the review **keeps the test transactions** and waits. The panel lists what to check, with **Carry on and delete test transactions** and **Stop: keep them**. Either way it then updates the record and posts the report, which says whether they were deleted or kept. If everything passes, they're deleted straight away, as before.
+4. It deletes the programme's test transactions, last, once everything else is done. If the report has anything for a person to check (a fix that didn't stick, a **To check**, a page not checked, or a test transaction that isn't in Tracking diagnosis), the review **keeps the test transactions** and waits. The panel lists what to check, with **Carry on and delete test transactions**, **Stop: keep them** and **Open Tracking diagnosis** (to look at the test transactions first). Either way it then updates the record and posts the report, which says whether they were deleted or kept. If everything passes, they're deleted straight away, as before.
 5. It fills blank record fields (voucher tracking, custom parameters, eCommerce platform, dedup parameter and channel, Link Builder, MT plugins activated, Successful Tracking Test), and posts a short report to Chatter that @mentions the integrator. The Tech sign-off stays with them.
 
 Shift-click 🔎 IR, or **Just open the IR tabs** in the panel, to only open the 11 IR pages as before. Its settings (region paths, history) are in its own block on the Settings page; its date format and site check are the shared ones. Full detail: [`autofill/review/README.md`](autofill/review/README.md).
@@ -328,6 +328,10 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**Setup: page 3's dropdown cells; Internal Review: Open Tracking diagnosis (3.0.24, 9 December 2026)**
+- **Commission groups (page 3) no longer fails when a cell needs changing**, for example Commission Type on **Fixed** or Transaction Type on **Lead**. On Awin's table those two cells open only on a double-click, and then show a dropdown, not a box. The setup now double-clicks them, opens the dropdown's list if it isn't showing, and picks **Sale** and **Percentage** from it. It then checks the cell shows them. If the wanted option isn't in the list, the page says which options it has.
+- **Internal Review:** when the review waits before deleting the test transactions, its check button is now **Open Tracking diagnosis**, where the test transactions show up. Before, it opened the Test transactions screen, where they are deleted.
 
 **Setup: LATAM steps for Accelerate and Advanced only (3.0.23, 8 December 2026)**
 - The LATAM steps are now only for **Accelerate** and **Advanced** programmes:

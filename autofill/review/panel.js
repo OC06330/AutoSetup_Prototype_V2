@@ -340,7 +340,9 @@ function holdBox(run) {
     btn.textContent = choice === "delete" ? "Deleting…" : "Finishing…";
     chrome.runtime.sendMessage({ action: "oirResume", runId: run.id, choice });
   };
-  const testtx = (window.OIRFields.PAGES.find((p) => p.key === "testtx") || {}).url;
+  // To check the test transactions: Tracking diagnosis, where they show up (not the page that deletes them).
+  const wizard = window.OIRFields.PAGES.find((p) => p.key === "wizard");
+  const diagnosis = (run.pages && run.pages.wizard) || (wizard && wizard.url(run.loc || "us", run.awinId));
   box.append(
     h("div", {}, h("b", {}, "Test transactions kept: "), run.hold.refs || "—"),
     h("div", {}, "Check these first (they'll also be in the Chatter report):"),
@@ -348,7 +350,7 @@ function holdBox(run) {
   const del = h("button", { class: "primary", onclick: () => go("delete", del) }, "Carry on and delete test transactions");
   const keep = h("button", { onclick: () => go("keep", keep) }, "Stop: keep them");
   const row = h("div", {}, del, keep);
-  if (testtx) row.append(h("button", { onclick: () => chrome.tabs.create({ url: testtx(), active: true }) }, "Open Test transactions"));
+  if (diagnosis) row.append(h("button", { onclick: () => chrome.tabs.create({ url: diagnosis, active: true }) }, "Open Tracking diagnosis"));
   box.append(row, h("div", { class: "muted" }, "Either way, the review then updates Salesforce and posts its report. Stop leaves the test transactions in place and says so in the report."));
   return box;
 }

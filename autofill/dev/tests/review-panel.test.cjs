@@ -32,6 +32,7 @@ function popup(runs) {
     },
     scripting: { executeScript: async () => [] }
   };
+  w.chrome.tabs.create = async (o) => { msgs.push({ action: "tabs.create", url: o.url }); };
   w.navigator.clipboard = { writeText: async () => {} };
   for (const f of ["lib/log.js", "lib/fields.js", "lib/checks.js", "panel.js"]) w.eval(fs.readFileSync(path.join(root, f), "utf8"));
   w.console.info = () => {};
@@ -80,5 +81,20 @@ const running = { [`oirRun_r1`]: { id: "r1", recordId: REC, awinId: "131530", st
     await sleep(50);
     const m = p.msgs.find((x) => x.action === "oirResume");
     ok(m && m.runId === "r3" && m.choice === choice && Array.from(card.querySelectorAll(".hold button")).every((b) => b.disabled), `held: "${label}" sends ${choice} once and disables the buttons`);
+  }
+
+  // 4. checking the kept test transactions opens Tracking diagnosis (where they show up), not the page that deletes them
+  for (const [pages, want] of [[{ wizard: "https://ui.awin.com/advertiser-integration-tool/trackingwizard/gb/awin/merchant/131530" }, "https://ui.awin.com/advertiser-integration-tool/trackingwizard/gb/awin/merchant/131530"],
+    [{}, "https://ui.awin.com/advertiser-integration-tool/trackingwizard/us/awin/merchant/131530"]]) {
+    p = popup({ oirRun_r4: { id: "r4", recordId: REC, awinId: "131530", state: "held", startedAt: Date.now(), inputs: {}, log: [], pages,
+      steps: [], hold: { refs: "T1", look: ["Test transaction not found in Tracking diagnosis | CHECK"], at: Date.now() } } });
+    await sleep(300);
+    const card = p.w.document.querySelector(".run.held");
+    const open = Array.from(card.querySelectorAll(".hold button")).find((b) => b.textContent === "Open Tracking diagnosis");
+    ok(open && !Array.from(card.querySelectorAll(".hold button")).some((b) => /Open Test transactions/.test(b.textContent)), "held: the check button is Open Tracking diagnosis");
+    open.click();
+    await sleep(20);
+    const made = p.msgs.find((x) => x.action === "tabs.create");
+    ok(made && made.url === want && !/test-transactions/.test(made.url), `held: it opens ${want}`);
   }
 })();

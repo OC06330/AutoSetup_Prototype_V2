@@ -393,10 +393,14 @@
     return next ? next.getAttribute('col-id') : null;
   }
   const agCell = (index, colId) => shown(`.ag-row[row-index="${index}"] .ag-cell[col-id="${colId}"]`)[0] || null;
-  // The editor that opened for a cell: inside it, or in a popup.
+  // The editor that opened for a cell: a box inside it, a dropdown field inside it (ag-Grid's select
+  // editor is a div, with no box in it), or a popup.
+  const PICKER = '.ag-picker-field-wrapper, .ag-picker-field, .ag-select, .ag-rich-select, [role="combobox"], [role="listbox"]';
   function agEditor(cell) {
     const inside = all(cell, 'select, input:not([type="hidden"]):not([type="checkbox"]), textarea').filter(visible)[0];
     if (inside) return inside;
+    const picker = all(cell, PICKER).filter(visible)[0];
+    if (picker) return picker;
     const popup = shown('.ag-popup-editor, .ag-popup .ag-rich-select, .ag-select-list').pop();
     return popup ? (all(popup, 'select, input:not([type="hidden"])').filter(visible)[0] || popup) : null;
   }
@@ -437,6 +441,54 @@
     if (editing(cell)) { press(agEditor(cell) || cell, 'Enter'); await sleep(300); }
     const kept = await waitFor(() => shownIn(agCell(index, colId) || cell, value), 2000);
     if (!kept) fail(`"${name}" doesn't show "${value}" after editing the cell.`);
+    commissionLog.push(`${name} set to "${value}"`);
+    return true;
+  }
+
+  // A dropdown cell (Transaction Type, Commission Type). On Awin's grid it only opens on a double-click,
+  // and then shows a dropdown, not a box: the option is picked from its list, never typed.
+  const pickOption = value => {
+    const options = agOptions();
+    return options.find(o => same(cleanText(o, NOISE), value)) || options.find(o => norm(cleanText(o, NOISE)).startsWith(norm(value))) || null;
+  };
+  function doubleClick(el) {
+    const win = el.ownerDocument.defaultView;
+    for (let detail = 1; detail <= 2; detail++) {
+      for (const type of ['mousedown', 'mouseup', 'click']) el.dispatchEvent(new win.MouseEvent(type, { bubbles: true, cancelable: true, composed: true, detail }));
+    }
+    el.dispatchEvent(new win.MouseEvent('dblclick', { bubbles: true, cancelable: true, composed: true, detail: 2 }));
+  }
+  async function agChoose(index, colId, value, name) {
+    let cell = agCell(index, colId);
+    if (!cell) fail(`The "${name}" cell wasn't found in the commission table.`);
+    if (shownIn(cell, value)) { commissionLog.push(`${name} already "${value}"`); return false; }
+    if (cell.scrollIntoView) cell.scrollIntoView({ block: 'nearest', inline: 'center' });
+    const now = () => agCell(index, colId) || cell;
+    const opened = () => editing(now()) || agOptions().length > 0;
+    checkStop();
+    doubleClick(cell);
+    await waitFor(opened, 1500);
+    if (!opened()) { if (cell.focus) cell.focus(); press(cell, 'Enter'); await waitFor(opened, 1500); }
+    if (!opened()) fail(`The "${name}" cell didn't open for editing after a double-click (it may be read-only until Edit Commission Groups is clicked).`);
+    const editor = agEditor(now());
+    if (editor && editor.tagName === 'SELECT') {
+      chooseNative(editor, value, name);
+      press(editor, 'Enter');
+    } else {
+      let option = await waitFor(() => pickOption(value), 800);
+      if (!option) {
+        // The dropdown is open for editing but its list isn't showing: click it to show the list.
+        const field = (editor && (closest(editor, '.ag-picker-field-wrapper') || all(editor, '.ag-picker-field-wrapper, .ag-rich-select-value')[0])) || editor || now();
+        clickLikeUser(field);
+        option = await waitFor(() => pickOption(value), 2000);
+      }
+      if (!option) fail(`"${name}": the dropdown has no "${value}" option. Options shown: ${agOptions().map(o => cleanText(o, NOISE)).join(', ') || 'none'}.`);
+      clickLikeUser(option);
+    }
+    await waitFor(() => !editing(now()), 2000);
+    if (editing(now())) { press(agEditor(now()) || now(), 'Enter'); await sleep(300); }
+    const kept = await waitFor(() => shownIn(now(), value), 2000);
+    if (!kept) fail(`"${name}" doesn't show "${value}" after choosing it from the dropdown (it shows "${cleanText(now(), NOISE)}").`);
     commissionLog.push(`${name} set to "${value}"`);
     return true;
   }
@@ -523,8 +575,8 @@
     const index = added[0] || rows.find(i => { const c = agCell(i, columns[2]); return c && !cleanText(c, NOISE); }) || rows[0];
     commissionLog.push(`row ${index} of ${rows.length}, columns ${columns.join(', ')}`);
     let changed = 0;
-    changed += await agEdit(index, columns[0], v.transactionType, 'Transaction Type');
-    changed += await agEdit(index, columns[1], v.commissionType, 'Commission Type');
+    changed += await agChoose(index, columns[0], v.transactionType, 'Transaction Type');
+    changed += await agChoose(index, columns[1], v.commissionType, 'Commission Type');
     changed += await agEdit(index, columns[2], v.publisherCommission, 'Publisher commission');
     if (v.latam && v.advertiserCost) {
       const costId = agCostColumn(index, columns[2]);

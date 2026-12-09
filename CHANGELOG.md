@@ -2,6 +2,10 @@
 
 What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
 
+**Setup: page 3's dropdown cells; Internal Review: Open Tracking diagnosis (3.0.24, 9 December 2026)**
+- **Commission groups (page 3) no longer fails when a cell needs changing**, for example Commission Type on **Fixed** or Transaction Type on **Lead**. On Awin's table those two cells open only on a double-click, and then show a dropdown, not a box. The setup now double-clicks them, opens the dropdown's list if it isn't showing, and picks **Sale** and **Percentage** from it. It then checks the cell shows them. If the wanted option isn't in the list, the page says which options it has.
+- **Internal Review:** when the review waits before deleting the test transactions, its check button is now **Open Tracking diagnosis**, where the test transactions show up. Before, it opened the Test transactions screen, where they are deleted.
+
 **Setup: LATAM steps for Accelerate and Advanced only (3.0.23, 8 December 2026)**
 - The LATAM steps are now only for **Accelerate** and **Advanced** programmes:
   - the Advertiser cost on page 3;

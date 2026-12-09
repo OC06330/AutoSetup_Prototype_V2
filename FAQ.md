@@ -156,7 +156,7 @@ When it's ticked:
 - **Sign-off:** the **Tech sign-off stays with the integrator**.
 
 ### Internal Review: why is it waiting before deleting the test transactions?
-If the review finds anything for a person to check (a fix that didn't stick, a value it doesn't change itself, a page it couldn't read, or a test transaction that isn't in Tracking diagnosis), it keeps the test transactions so you can look first. The panel lists what to check:
+If the review finds anything for a person to check (a fix that didn't stick, a value it doesn't change itself, a page it couldn't read, or a test transaction that isn't in Tracking diagnosis), it keeps the test transactions so you can look first. **Open Tracking diagnosis** shows them. The panel lists what to check:
 - **Carry on and delete test transactions** deletes them, then updates the record and posts the report.
 - **Stop: keep them** leaves them in place, then updates the record and posts the report, which says they were kept.
 
