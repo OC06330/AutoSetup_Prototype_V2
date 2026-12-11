@@ -14,7 +14,7 @@ function popup(runs) {
   const html = fs.readFileSync(path.join(root, "panel.html"), "utf8").replace(/<script[^>]*><\/script>/g, "");
   const dom = new JSDOM(html, { runScripts: "outside-only", url: "chrome-extension://x/popup.html" });
   const w = dom.window;
-  const local = Object.assign({}, runs), session = {}, sent = [], msgs = [];
+  const local = Object.assign({}, runs), session = { oirPanelClick: { at: Date.now() } }, sent = [], msgs = [];
   w.chrome = {
     runtime: { getManifest: () => ({ version: "test" }), sendMessage: async (m) => { sent.push(m.action); msgs.push(m); return { ok: true, runId: "r2" }; }, openOptionsPage: () => {} },
     tabs: {

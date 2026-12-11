@@ -75,9 +75,30 @@ function startAgainBox(text) {
 }
 const RECENT_MS = 10 * 60 * 1000;
 
+// The panel reads the record (Chatter, record fields) only when asked: right after the 🔎 IR click that
+// opened it, or on Start IR / Start a new review. Never by itself (e.g. after the history is cleared, or
+// when Chrome shows the side panel again).
+let idle = false;
+const TAB_PARAM = Number(PARAMS.get("tab")) || null;
+async function consumeClick() {
+  const { oirPanelClick: c } = await chrome.storage.session.get("oirPanelClick").catch(() => ({}));
+  if (!c || Date.now() - (c.at || 0) > 15000 || (c.tabId && TAB_PARAM && c.tabId !== TAB_PARAM)) return false;
+  await chrome.storage.session.remove("oirPanelClick").catch(() => {});
+  return true;
+}
+function idleBox() {
+  const box = document.getElementById("start");
+  box.textContent = "";
+  idle = true;
+  box.append(h("div", { class: "box" }, h("h2", {}, "Internal Review"),
+    h("div", { class: "muted" }, "Nothing is read until you start: the record's checklist and fields are read when you click Start IR (or 🔎 IR on the record)."),
+    h("button", { class: "primary", onclick: () => renderStart({ force: true }) }, "Start IR")));
+}
+
 async function renderStart(opts = {}) {
   const box = document.getElementById("start");
   box.textContent = "";
+  idle = false;
   activeTab = await recordTab();
   const recId = ((activeTab && activeTab.url) || "").match(RECORD_URL);
   if (!opts.force && recId) {
@@ -96,6 +117,7 @@ async function renderStart(opts = {}) {
       return;
     }
   }
+  if (!opts.force && !opts.fromClick) { idleBox(); return; }
   const draft = (await chrome.storage.session.get("oirDraft")).oirDraft || {};
 
   const pick = (name, opts, cur) => h("select", { name }, ...opts.map((o) => h("option", { value: o, selected: o === cur }, o)));
@@ -112,7 +134,7 @@ async function renderStart(opts = {}) {
   // Run is never greyed out: clicked too early, it says what's missing (or starts once the record is read)
   const run = h("button", { type: "submit", class: "primary" }, "Run Internal Review");
   // For a TC who knows the details aren't on the record or in Chatter: all the fields at once, no waiting
-  const byHand = h("button", { type: "button", class: "by-hand", onclick: () => openByHand() }, "Enter the details by hand");
+  const byHand = h("button", { type: "button", class: "by-hand", onclick: () => openByHand() }, "Manually add information");
   const form = h("form", {}, title,
     h("label", { class: "row" }, h("span", {}, "MID of the programme to review"), midInput, midFrom),
     h("label", { class: "check" }, signed, h("span", {}, "I'm signed in to ui.awin.com in this browser")),
@@ -360,6 +382,24 @@ function holdBox(run) {
   return box;
 }
 
+// A short sound when a review starts waiting for a sign-in (once per wait). Chrome may keep an extension
+// page silent until it has been clicked: then the notification and the box on the record page remain.
+const beeped = new Set();
+function beep() {
+  try {
+    const ctx = new AudioContext();
+    [[880, 0], [660, 0.18]].forEach(([f, t]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.2, ctx.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.16);
+      o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.17);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 800);
+  } catch (e) { /* no sound here */ }
+}
+
 // Awin asked to sign in during the review: a link to the tab that asked. The review waits, and goes on
 // by itself from that page once the TC is signed in.
 function signinBox(run) {
@@ -390,7 +430,11 @@ function card(run) {
   const el = h("div", { class: `box run ${run.state}` });
   el.append(h("div", {}, h("b", {}, run.name || "Programme"), ` · MID ${run.awinId}`));
   el.append(h("div", { class: "status" }, run.signin && STOPPABLE.includes(run.state) ? "Waiting for you: sign in to Awin" : STATE[run.state] || run.state, run.error ? `: ${run.error}` : ""));
-  if (run.signin && STOPPABLE.includes(run.state)) el.append(signinBox(run));
+  if (run.signin && STOPPABLE.includes(run.state)) {
+    el.append(signinBox(run));
+    const k = run.id + "|" + run.signin.at;
+    if (!beeped.has(k)) { beeped.add(k); beep(); }
+  }
   el.append(h("div", { class: "muted" }, `Inputs (${run.inputsSource || "form"}): ${C.inputsLine(run.inputs)}`));
   if (view === "history") el.append(h("div", { class: "muted" }, new Date(run.startedAt).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })));
 
@@ -464,7 +508,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("v").textContent = `v${OIR_VERSION} · ${m.version_name || m.version}`;
   document.getElementById("opts").addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("autofill/options.html#review") }));
   document.getElementById("historyBtn").addEventListener("click", () => { view = view === "history" ? "scans" : "history"; renderRuns(); });
-  renderStart();
+  consumeClick().then((fromClick) => renderStart({ fromClick }));
   renderRuns();
-  chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && Object.keys(c).some((k) => k.startsWith(PREFIX))) renderRuns(); });
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area === "local" && Object.keys(c).some((k) => k.startsWith(PREFIX))) renderRuns();
+    // 🔎 IR clicked again while this panel waits for a start: that click starts it
+    if (area === "session" && c.oirPanelClick && c.oirPanelClick.newValue && idle) consumeClick().then((ok) => { if (ok && idle) renderStart({ fromClick: true }); });
+  });
 });

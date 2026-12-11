@@ -44,12 +44,13 @@ test("IR hook: shift-click, and the Case page's IR button, keep Moonfill's tab g
   assert.equal(p.moonfill(), 1);
 });
 
+// opts.noClick: the panel shown without a 🔎 IR click (it must then read nothing until Start IR)
 function panel(query, session, checklist, opts = {}) {
   const html = fs.readFileSync(path.join(review, "panel.html"), "utf8").replace(/<script[^>]*><\/script>/g, "");
   const dom = new JSDOM(html, { runScripts: "outside-only", url: `chrome-extension://x/autofill/review/panel.html${query}` });
   const w = dom.window;
   const sent = [], tabsAsked = [], created = [], tabsSent = [];
-  const store = {};
+  const store = opts.noClick ? {} : { oirPanelClick: { at: Date.now() } };
   w.chrome = {
     runtime: {
       getManifest: () => ({ version: "3.0.3", version_name: "3.0.3 AutoSetup prototype" }),
@@ -107,11 +108,11 @@ test("IR panel: signed out -> not ticked, Sign in to Awin opens Awin next to the
   assert.match(p.d.querySelector("#start .err").textContent, /tick “signed in”/);
 });
 
-test("IR panel: Enter the details by hand opens every field at once, stops the Chatter search, and Run starts once the record is read", async () => {
+test("IR panel: Manually add information opens every field at once, stops the Chatter search, and Run starts once the record is read", async () => {
   const p = panel("?tab=7&mid=131530", { signedIn: true }, { found: false, posts: 3, stopped: true }, { checklistDelay: 600 });
   await sleep(100);
   assert.ok(!p.d.querySelector('input[name="commissionValue"]'), "no fields while the search runs");
-  const byHand = Array.from(p.d.querySelectorAll("#start button")).find((b) => b.textContent === "Enter the details by hand");
+  const byHand = Array.from(p.d.querySelectorAll("#start button")).find((b) => b.textContent === "Manually add information");
   assert.ok(byHand && !byHand.disabled);
   byHand.click();
   for (const name of ["commissionValue", "validationDays", "offerOverride", "autoApprove"]) assert.ok(p.d.querySelector(`[name="${name}"]`), `${name} shown at once`);
@@ -139,7 +140,7 @@ test("IR panel: fields opened by hand get what the search found, without replaci
   const p = panel("?tab=7&mid=131530", { signedIn: true }, { found: true, recordChecklist: true, setupNote: null, checklistPost: false,
     inputs: { recordChecklist: true, offerOverride: "Accelerate", commissionType: "Percentage", commissionValue: "8", validationDays: 30 }, missing: [], differences: [] }, { checklistDelay: 300 });
   await sleep(50);
-  Array.from(p.d.querySelectorAll("#start button")).find((b) => b.textContent === "Enter the details by hand").click();
+  Array.from(p.d.querySelectorAll("#start button")).find((b) => b.textContent === "Manually add information").click();
   p.d.querySelector('input[name="validationDays"]').value = "60";
   await sleep(700);
   assert.equal(p.d.querySelector('input[name="commissionValue"]').value, "8", "filled from the record");
@@ -353,4 +354,15 @@ test("IR Chatter post: waits for the shared edit lock too, so two posts never ty
   assert.ok(seen.some((t) => /^internal-review-chatter-/.test(t)), "held the lock while posting");
   assert.equal(res.ok, false, "this mock box can't take text, which is fine here");
   assert.equal(html.dataset.awinEditLock, undefined, "and let go of the lock afterwards");
+});
+
+test("IR panel: reads nothing until the 🔎 IR click or Start IR (clearing the history starts nothing)", async () => {
+  const p = panel("?tab=7&mid=131530", { signedIn: true }, null, { noClick: true });
+  await sleep(300);
+  assert.equal(p.tabsSent.length, 0, "no Chatter search, no record read");
+  const start = Array.from(p.d.querySelectorAll("#start button")).find((b) => b.textContent === "Start IR");
+  assert.ok(start, "a Start IR button");
+  start.click();
+  await sleep(300);
+  assert.ok(p.tabsSent.includes("oirChecklist") && p.tabsSent.includes("oirRecord"), "Start IR reads the record");
 });

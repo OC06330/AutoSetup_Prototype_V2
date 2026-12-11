@@ -184,11 +184,16 @@ const stepEnd = async (id, key, status, detail) => {
   return run;
 };
 
-function notify(title, message, run) {
-  chrome.notifications.create(`oir|${run.id}|${Date.now()}`, { type: "basic", iconUrl: "autofill/review/icon128.png", title, message }, () => void chrome.runtime.lastError);
+function notify(title, message, run, opts = {}) {
+  const nid = `${opts.tag || "oir"}|${run.id}|${Date.now()}`;
+  const o = { type: "basic", iconUrl: "autofill/review/icon128.png", title, message };
+  if (opts.sticky) { o.requireInteraction = true; o.priority = 2; } // stays on screen until the TC acts
+  chrome.notifications.create(nid, o, () => void chrome.runtime.lastError);
+  return nid;
 }
 chrome.notifications.onClicked.addListener(async (nid) => {
   const [tag, id] = nid.split("|");
+  if (tag === "oirsignin") { chrome.notifications.clear(nid); await showSignin(id); return; } // straight to the tab that asked
   if (tag !== "oir") return;
   chrome.notifications.clear(nid);
   const run = await getRun(id);
@@ -350,7 +355,11 @@ async function waitSignin(id, tabId) {
   const t = await chrome.tabs.get(tabId).catch(() => null);
   const run = await mutate(id, (r) => { r.signin = { tabId, url: t && t.url, at: Date.now() }; });
   await runLog(id, "warn", "sign-in", `Awin asked to sign in (${shortUrl(t && t.url)}): waiting for the TC`);
-  notify("Optimus IR: sign in to Awin", `MID ${run.awinId}: Awin asked to sign in. Click "Sign in to Awin" in the review panel; the review goes on by itself after that.`, run);
+  // The TC must not miss it: a notification that stays until clicked (clicking it opens the tab that
+  // asked), a box on the record page, and the panel's link (with a short sound there)
+  const nid = notify("Optimus IR: sign in to Awin", `MID ${run.awinId}: Awin asked you to sign in. Click here to sign in; the review goes on by itself after that (waits ${SIGNIN_WAIT_MS / 60000} min).`, run, { tag: "oirsignin", sticky: true });
+  const toast = (show) => run.originTabId != null && chrome.tabs.sendMessage(run.originTabId, { action: "oirSigninToast", show, runId: id, mid: run.awinId, minutes: SIGNIN_WAIT_MS / 60000 }).catch(() => {});
+  toast(true);
   const end = Date.now() + SIGNIN_WAIT_MS;
   try {
     while (Date.now() < end) {
@@ -364,6 +373,8 @@ async function waitSignin(id, tabId) {
     await runLog(id, "error", "sign-in", `no sign-in after ${SIGNIN_WAIT_MS / 60000} minutes: going on without the pages that need it`);
     return false;
   } finally {
+    chrome.notifications.clear(nid, () => void chrome.runtime.lastError);
+    toast(false);
     await mutate(id, (r) => { delete r.signin; });
   }
 }
@@ -1196,6 +1207,8 @@ const panels = {}; // record tab id -> panel window id (only for the window fall
 function openPanel(tab, mid) {
   if (!tab || tab.id == null) return Promise.resolve({ ok: false, error: "no record tab" });
   const path = `${PANEL}?tab=${tab.id}${mid ? "&mid=" + encodeURIComponent(mid) : ""}`;
+  // the panel starts reading the record only after this click (or its own Start IR button), never by itself
+  chrome.storage.session.set({ oirPanelClick: { tabId: tab.id, at: Date.now() } }).catch(() => {});
   // sidePanel.open() only works in answer to the click: it is called before anything is awaited
   if (chrome.sidePanel && chrome.sidePanel.open && tab.windowId != null) {
     chrome.sidePanel.setOptions({ path, enabled: true }).catch(() => {});
