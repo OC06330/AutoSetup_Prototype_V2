@@ -23,7 +23,7 @@ const TAB_LOAD_MS = 45000;
 const PREJOIN_ATTEMPTS = 3;
 const DELETE_MAX_STEPS = 30;
 // The IR's own version, then the build it runs in (shown in the panel and at the top of the Chatter report)
-const OIR_VERSION = "0.2.23";
+const OIR_VERSION = "0.2.24";
 const MANIFEST = chrome.runtime.getManifest();
 const VERSION = `${OIR_VERSION} (${MANIFEST.version_name || MANIFEST.version})`;
 const PAGE_FILES = ["autofill/review/lib/fields.js", "autofill/review/content/awin-page.js"];
@@ -87,9 +87,10 @@ function mutate(id, fn) {
   const next = (locks[id] || Promise.resolve()).then(async () => {
     const run = await getRun(id);
     if (!run) return null;
-    const wasStalled = run.stalled;
+    const wasStalled = run.stalled, wasStopped = run.stopped;
     await fn(run);
     if (wasStalled) { run.state = "failed"; run.stalled = true; }
+    if (wasStopped) { run.state = "stopped"; run.stopped = true; }
     run.updatedAt = Date.now();
     await saveRun(run);
     return run;
@@ -97,6 +98,32 @@ function mutate(id, fn) {
   locks[id] = next.catch(() => {});
   return next;
 }
+// ---------- stop ----------
+// The TC can stop a review from the panel (oirStop) while it reads or fixes. The run is marked
+// "stopped" at once (mutate keeps it so). Its code then ends at the next step or tab: no new read or
+// fix starts. Fixes already saved stay saved, test transactions not deleted yet stay, and Salesforce
+// and Chatter are not updated.
+const STOPPED = "stopped by you";
+const STOPPABLE = ["running", "applying"];
+function stoppedError() { const e = new Error(STOPPED); e.oirStopped = true; return e; }
+async function stopCheck(id) {
+  const r = await getRun(id);
+  if (r && r.stopped) throw stoppedError();
+}
+async function stopRun(id) {
+  let was = null;
+  await mutate(id, (r) => {
+    was = r.state;
+    if (!STOPPABLE.includes(r.state)) return;
+    r.stopped = true; r.state = "stopped"; r.step = "Stopped"; r.finishedAt = Date.now();
+    r.error = `${STOPPED}. No new read or fix was started; fixes already made stay made. Salesforce and Chatter were not updated`;
+    (r.steps || []).forEach((st) => { if (st.status === "running") { st.status = "skip"; st.detail = STOPPED; } });
+  });
+  if (!STOPPABLE.includes(was)) return { ok: false, error: was === "salesforce" ? "Salesforce is being updated: it can't be stopped now" : "this review is not running" };
+  await runLog(id, "warn", "run", "stopped by the TC from the panel");
+  return { ok: true };
+}
+
 // Log: service worker console (chrome://extensions → Optimus IR → "service worker"), the run's
 // own log (Copy debug log in the popup) and, for warnings and errors, the record tab's console.
 const plain = (a) => (typeof a === "string" ? a : (() => { try { return JSON.stringify(a); } catch (e) { return String(a); } })());
@@ -124,13 +151,18 @@ function logMissing(id, pageName, res) {
 }
 
 // Steps shown in the popup: running -> ok / fail / skip
-const stepStart = (id, key, label) => mutate(id, (r) => {
-  r.steps = (r.steps || []).filter((s) => s.key !== key).concat({ key, label, status: "running" });
-  r.step = label;
-});
+const stepStart = async (id, key, label) => {
+  await stopCheck(id); // a stopped run starts no new step
+  return mutate(id, (r) => {
+    r.steps = (r.steps || []).filter((s) => s.key !== key).concat({ key, label, status: "running" });
+    r.step = label;
+  });
+};
 const stepEnd = async (id, key, status, detail) => {
   const run = await mutate(id, (r) => {
     const s = (r.steps || []).find((x) => x.key === key);
+    // a step cut short by Stop shows as stopped, not as failed
+    if (r.stopped && String(detail || "").includes(STOPPED)) { status = "skip"; detail = STOPPED; }
     if (s) { s.status = status; s.detail = detail || ""; }
   });
   const s = run && (run.steps || []).find((x) => x.key === key);
@@ -179,15 +211,17 @@ function addToGroup(id, mid, tabId) {
   groupChains[id] = next;
   return next;
 }
-// In the record's window (the panel is a window of its own, and tabs can't go there). Each tab is closed
+// In the record's window (not the panel's, when the panel falls back to a window of its own, where tabs can't go). Each tab is closed
 // as soon as its read or fix is done (the user prefers that to keeping them, 2026-11-19).
 async function recordWindow(run) {
   const t = run.originTabId != null ? await chrome.tabs.get(run.originTabId).catch(() => null) : null;
   return t ? t.windowId : undefined;
 }
 async function openBg(run, url) {
+  await stopCheck(run.id); // a stopped run opens no new tab
   const windowId = await recordWindow(run);
   const tab = await chrome.tabs.create(windowId != null ? { url, active: false, windowId } : { url, active: false });
+  if ((await getRun(run.id) || {}).stopped) { await closeTab(tab.id); throw stoppedError(); }
   await addToGroup(run.id, run.awinId, tab.id);
   await waitForLoad(tab.id);
   return tab;
@@ -436,6 +470,7 @@ async function startRun(msg) {
   busy(true);
   startWatchdog();
   pipeline(id).finally(() => { busy(false); freeMid(id); }).catch(async (e) => {
+    if (e && e.oirStopped) { await runLog(id, "info", "run", "ended after Stop"); await closeGroup(id); return; }
     await runLog(id, "error", "run", "stopped by an unexpected error:", e && e.stack ? e.stack : String(e));
     await mutate(id, (r) => { r.state = "failed"; r.error = e.message || String(e); r.finishedAt = Date.now(); });
     await closeGroup(id);
@@ -467,6 +502,7 @@ async function resumeRun(id, choice) {
     if (!keep && c) await deleteStep(id, c, false);
     await finishRun(id);
   })().finally(() => { busy(false); freeMid(id); }).catch(async (e) => {
+    if (e && e.oirStopped) { await runLog(id, "info", "run", "ended after Stop"); await closeGroup(id); return; }
     await runLog(id, "error", "run", "stopped by an unexpected error:", e && e.stack ? e.stack : String(e));
     await mutate(id, (r) => { r.state = "failed"; r.error = e.message || String(e); r.finishedAt = Date.now(); });
     await closeGroup(id);
@@ -626,6 +662,7 @@ async function pipeline(id) {
         await record([e]);
       }
     } catch (e) {
+      if (e && e.oirStopped) return;
       await runLog(id, "error", "fix", `${pageKey}: unexpected error`, e.message);
     }
   }
@@ -671,6 +708,7 @@ async function deleteStep(id, c, signinLost) {
 }
 
 async function finishRun(id, signinTabs = []) {
+  await stopCheck(id); // stopped: Salesforce and Chatter are left alone
   const run0 = await getRun(id);
   await closeGroup(id, signinTabs[0]);
   if (signinTabs.length) {
@@ -1029,19 +1067,33 @@ async function prune() {
 }
 
 // ---------- the review panel ----------
-// Moonfill's 🔎 IR button on an Implementation record (caught by content/hook.js) opens the panel in a
-// small window of its own, tied to that record's tab. One panel per record tab: clicking again brings
-// it back to the front.
+// Moonfill's 🔎 IR button on an Implementation record (caught by content/hook.js) opens the panel in
+// Chrome's side panel, docked to the right of the record's window, so the TC can keep clicking in the
+// page while a review runs. It stays open across the window's tabs; clicking 🔎 IR on another record
+// points it at that record. If Chrome won't open the side panel, the panel opens in a small window of
+// its own, as before (one per record tab: clicking again brings it back to the front).
 const PANEL = "autofill/review/panel.html";
-const panels = {}; // record tab id -> panel window id
-async function openPanel(tab, mid) {
-  if (!tab || tab.id == null) return { ok: false, error: "no record tab" };
+const panels = {}; // record tab id -> panel window id (only for the window fallback)
+function openPanel(tab, mid) {
+  if (!tab || tab.id == null) return Promise.resolve({ ok: false, error: "no record tab" });
+  const path = `${PANEL}?tab=${tab.id}${mid ? "&mid=" + encodeURIComponent(mid) : ""}`;
+  // sidePanel.open() only works in answer to the click: it is called before anything is awaited
+  if (chrome.sidePanel && chrome.sidePanel.open && tab.windowId != null) {
+    chrome.sidePanel.setOptions({ path, enabled: true }).catch(() => {});
+    return chrome.sidePanel.open({ windowId: tab.windowId }).then(() => ({ ok: true, docked: true }), (e) => {
+      L.warn("panel", "the side panel did not open, using a window instead:", e && e.message);
+      return openWindow(tab, path);
+    });
+  }
+  return openWindow(tab, path);
+}
+async function openWindow(tab, path) {
   const known = panels[tab.id];
   if (known != null) {
     const w = await chrome.windows.get(known).catch(() => null);
     if (w) { await chrome.windows.update(known, { focused: true }); return { ok: true, focused: true }; }
   }
-  const url = chrome.runtime.getURL(`${PANEL}?tab=${tab.id}${mid ? "&mid=" + encodeURIComponent(mid) : ""}`);
+  const url = chrome.runtime.getURL(path);
   const near = await chrome.windows.get(tab.windowId).catch(() => null);
   const width = 440, height = 760;
   const place = near && near.left != null ? { left: Math.max(0, near.left + near.width - width - 24), top: Math.max(0, near.top + 72) } : {};
@@ -1058,6 +1110,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     oirStart: () => startRun(msg),
     oirRetrySf: async () => { await finishSalesforce(msg.runId); return { ok: true }; },
     oirResume: () => resumeRun(msg.runId, msg.choice),
+    oirStop: () => stopRun(msg.runId),
     oirDescribe: () => describePages(msg.runId),
     oirChatterText: async () => { const r = await getRun(msg.runId); return r ? { ok: true, text: r.chatterText || C.chatterText(r) } : { ok: false }; }
   };

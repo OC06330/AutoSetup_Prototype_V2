@@ -1,18 +1,19 @@
 // The Internal Review panel (Optimus IR's popup, folded into the AutoSetup prototype). Moonfill's 🔎 IR
-// button on an Implementation record opens it in a small window of its own, tied to that record's tab
-// (?tab=<id>&mid=<MID from the record>). Start a review (MID + "signed in" are required), and follow
+// button on an Implementation record opens it in Chrome's side panel, docked next to the page (a small
+// window of its own if the side panel can't open), tied to that record's tab (?tab=<id>&mid=<MID from
+// the record>). Start a review (MID + "signed in" are required), and follow
 // every run step by step, like Moonfill's scan cards.
 // What the prototype adds: the MID comes from the record, the Awin sign-in is checked by itself (as the
 // setup does), and "Just open the IR tabs" does what the 🔎 IR button always did.
 const C = window.OIRChecks;
-const OIR_VERSION = "0.2.23";
+const OIR_VERSION = "0.2.24";
 const PREFIX = "oirRun_";
 const DONE_VISIBLE_MS = 10 * 60 * 1000;
 const ACTIVE = ["running", "applying", "salesforce"];
 const BUSY = [...ACTIVE, "held"]; // held: waiting for the TC before the test transactions are deleted
 const STATE = {
   running: "Reading the Awin UI…", applying: "Fixing…", salesforce: "Updating Salesforce…",
-  held: "Waiting for you: check before the test transactions are deleted", waiting_sf: "Salesforce step pending", done: "Done", blocked: "Stopped", failed: "Failed"
+  held: "Waiting for you: check before the test transactions are deleted", waiting_sf: "Salesforce step pending", done: "Done", blocked: "Stopped", failed: "Failed", stopped: "Stopped"
 };
 const ICON = { running: null, ok: "✅", fail: "❌", skip: "➖", hold: "⏸️" };
 const RES = { pass: "✅", fail: "❌", review: "⚠️", skipped: "➖" };
@@ -20,6 +21,8 @@ const RES = { pass: "✅", fail: "❌", review: "⚠️", skipped: "➖" };
 let view = "scans";
 let activeTab = null;
 let copied = "";
+let confirmStop = ""; // the run whose Stop was clicked once: a second click within 4 s stops it
+const STOPPABLE = ["running", "applying"];
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -85,6 +88,8 @@ async function renderStart(opts = {}) {
     if (recent) {
       startAgainBox(recent.state === "held"
         ? `A review of MID ${recent.awinId} is waiting for you below: check, then carry on or stop.`
+        : recent.state === "stopped"
+        ? `A review of MID ${recent.awinId} was stopped ${Math.round((Date.now() - recent.finishedAt) / 60000)} min ago for this record: see it below.`
         : ACTIVE.includes(recent.state)
         ? `A review of MID ${recent.awinId} is running for this record: follow it below.`
         : `A review of MID ${recent.awinId} finished ${Math.round((Date.now() - recent.finishedAt) / 60000)} min ago for this record: see it below.`);
@@ -355,6 +360,24 @@ function holdBox(run) {
   return box;
 }
 
+// Stop a review that is reading or fixing. Two clicks, so a stray one doesn't stop it.
+function stopButton(run) {
+  const sure = confirmStop === run.id;
+  const b = h("button", { class: "stop", title: "Stops the review: no new read or fix starts. Fixes already made stay made; test transactions are kept; Salesforce and Chatter are not updated",
+    onclick: async () => {
+      if (!sure) {
+        confirmStop = run.id; renderRuns();
+        setTimeout(() => { if (confirmStop === run.id) { confirmStop = ""; renderRuns(); } }, 4000);
+        return;
+      }
+      confirmStop = "";
+      b.disabled = true; b.textContent = "Stopping…";
+      const r = await chrome.runtime.sendMessage({ action: "oirStop", runId: run.id }).catch((e) => ({ ok: false, error: e.message }));
+      if (!r || !r.ok) { L.warn("popup", "stop:", r && r.error); b.textContent = (r && r.error) || "Could not stop"; }
+    } }, sure ? "Click again to stop" : "Stop review");
+  return b;
+}
+
 function card(run) {
   const el = h("div", { class: `box run ${run.state}` });
   el.append(h("div", {}, h("b", {}, run.name || "Programme"), ` · MID ${run.awinId}`));
@@ -383,6 +406,7 @@ function card(run) {
   if (run.chatterText) el.append(h("details", {}, h("summary", {}, "Chatter comment"), h("pre", {}, run.chatterText)));
 
   const btns = h("div", {});
+  if (STOPPABLE.includes(run.state)) btns.append(stopButton(run));
   if (["waiting_sf", "done"].includes(run.state) && (!(run.sfUpdate && run.sfUpdate.ok) || !(run.chatter && run.chatter.ok))) {
     btns.append(h("button", { class: "primary", onclick: () => chrome.runtime.sendMessage({ action: "oirRetrySf", runId: run.id }) }, "Retry Salesforce + Chatter"));
   }

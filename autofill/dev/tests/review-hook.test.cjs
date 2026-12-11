@@ -87,7 +87,7 @@ test("IR panel: tied to the record tab, MID from the record, signed in ticked by
   assert.equal(p.d.querySelector('input[name="signedIn"]').checked, true);
   assert.match(p.d.getElementById("start").textContent, /Signed in to Awin/);
   assert.equal(p.d.querySelector("#start button.primary").disabled, false, "Run is ready: checklist read, record read, signed in");
-  assert.match(p.d.getElementById("v").textContent, /v0\.2\.23 · 3\.0\.3 AutoSetup prototype/);
+  assert.match(p.d.getElementById("v").textContent, /v0\.2\.24 · 3\.0\.3 AutoSetup prototype/);
 });
 
 test("IR panel: signed out -> not ticked, Sign in to Awin opens Awin next to the record", async () => {

@@ -1,8 +1,8 @@
 # 🧭 Optimus Internal Review
 
-> **In the AutoSetup prototype.** This is Optimus Internal Review v0.2.23 (from `optimus-internal-review-checker`, branch `feat/v0.2-internal-review`), folded into the prototype under `autofill/review/`. The rules, page readers and fixes below are unchanged. What differs:
+> **In the AutoSetup prototype.** This is Optimus Internal Review v0.2.24 (from `optimus-internal-review-checker`, branch `feat/v0.2-internal-review`), folded into the prototype under `autofill/review/`. The rules, page readers and fixes below are unchanged. What differs:
 >
-> - **No popup of its own.** On an Implementation record, Moonfill's **🔎 IR** button (or 🔎 IR in the floating button's menu) opens the review in a small window tied to that record (`panel.html`). **Shift-click** 🔎 IR, or use **Just open the IR tabs** in the panel, to only open the 11 IR pages as before. The Case page's IR button is unchanged.
+> - **No popup of its own.** On an Implementation record, Moonfill's **🔎 IR** button (or 🔎 IR in the floating button's menu) opens the review in **Chrome's side panel**, docked to the right of the page and tied to that record (`panel.html`), so you can keep clicking in the browser while it runs. The panel stays open when you change tabs in that window; 🔎 IR on another record points it at that record. If Chrome won't open the side panel, the review opens in a small window, as before. (The side panel needs the `sidePanel` permission in `manifest.json`.) **Shift-click** 🔎 IR, or use **Just open the IR tabs** in the panel, to only open the 11 IR pages as before. The Case page's IR button is unchanged.
 > - **The MID** is taken from the record (still editable, and it must match the record's Awin Program ID). **The Awin sign-in** is checked by itself with the setup's own check: signed in ticks the box; signed out offers **Sign in to Awin**.
 > - **Settings** are in the **🔎 Internal Review** block of the prototype's one settings page (`autofill/options.html#review`, run by `options-section.js`): the Region → loc pairs and clearing the review history. Its site check and date format are the page's **Shared** settings (the same permission as the checklist's platform detection; the date saved for both).
 > - **The Salesforce update** waits for the record's shared edit lock (`<html data-awin-edit-lock>`), so it never edits the record while Moonfill or the Checklist Autofill is.
@@ -14,9 +14,10 @@
 > - **Deduplication with a setup note:** the setup's query string stands. If the record names another pair (often the checklist's default `source` / `aw`, e.g. on Access without a platform, where the setup wrote `utm_source=awin`), the record's Deduplication Parameter and Channel are updated to the append's pair instead of the append being changed.
 > - **Setup pages the review doesn't check** (Invite user, Tracking tag settings, Account details) are listed under "To check" when the setup note says they needed a look or weren't started.
 > - **Page details from the setup's live pages:** Link Builder `#DeeplinkEnabled`, landing page `#GlobalClickThroughPage`, append `#ClickAppend`; pre-join publishers as tick boxes (value = the publisher id; none = already pre-joined); mobile tracking by the `strategy` radio "Tracking is implemented on mobile site"; approval by the "Approval of Publishers Joining" select, read and set by its option text.
+> - **Stop review** (v0.2.24): while a review reads or fixes, its card has a **Stop review** button (click it twice, so a stray click doesn't stop it). The review is marked **Stopped** at once, and no new read or fix starts. Fixes already made stay made, test transactions not deleted yet are kept, and Salesforce and Chatter are not updated. Reads or saves already under way finish first, then the review's Awin tabs close. A review that is updating Salesforce can't be stopped. A held review keeps its own two choices.
 > - **Tabs:** as in Optimus IR, each Awin tab closes as soon as its read or fix is done, in a collapsed **IR \<MID\>** group (kept that way at the user's request, after trying the setup's open-group style in v3.0.5). They now open in the record's window.
 > - **Main settings no longer times out:** it counts as drawn as soon as `#MainWebsiteURL` or `#ClickAppend` shows (the labels may not match word for word); a page that keeps "loading" is read once it's drawn; a page with no sign of being drawn is taken as it is after 12 s; labels are found without measuring every element of the page; and Main settings gets the same two tries as the other pages.
-> - The Chatter report's first line names both versions: `Internal Review | MID … | Optimus IR v0.2.23 (3.0.24 AutoSetup prototype)`.
+> - The Chatter report's first line names both versions: `Internal Review | MID … | Optimus IR v0.2.24 (3.0.24 AutoSetup prototype)`.
 > - Tests run with the prototype's: `cd autofill/dev && npm test` (`tests/review-*.test.cjs`). In the paths below, `lib/`, `content/`, `background.js` and `popup.*` are under `autofill/review/` (`popup.*` is `panel.*`).
 
 **Runs the Internal Review of one Awin programme from its Salesforce Implementation record, in the background.**
@@ -31,7 +32,7 @@ Open the Implementation record and click the extension icon. The MID field is re
 
 The Implementation Status is not changed: the Tech sign-off stays with the integrator, who also talks to the client.
 
-You can keep working in other tabs and apps. Every step and every check is shown in the popup, like Moonfill.
+You can keep working in other tabs and apps. Every step and every check is shown in the panel, like Moonfill. **Stop review** ends a review that is still reading or fixing.
 
 > **v0.2: first version, for testing.** The page selectors were written from the ids and labels you gave, without the real pages. When a check comes back **➖ skipped** or a fix fails, use **Describe pages** → **Copy page structure** (labels, ids, columns, no values) and send it, so `lib/fields.js` can be corrected.
 
