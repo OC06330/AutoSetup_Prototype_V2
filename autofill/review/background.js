@@ -270,6 +270,23 @@ async function inPage(tabId, func, args = [], world = "ISOLATED") {
 // Chrome's own messages when a page reloads or redirects while our script runs in it
 const PAGE_GONE = /Frame with ID \d+ was removed|frame was removed|No frame with id|back\/forward cache|message channel (is )?closed|page has been closed|context invalidated/i;
 const SIGNIN_URL = /id\.awin\.com|\/login|signin|microsoftonline/i;
+// An Awin tab on a sign-in page: anything off ui.awin.com (Awin's id pages, Microsoft, Okta…) or a sign-in
+// path on it, as the setup's own check sees it. Wider than SIGNIN_URL: a sign-in page it missed was taken
+// for a page that failed to read, and reloaded under the TC while they were signing in.
+const SIGNIN_PATH = /login|signin|sign-in|\/idp\/|authori[sz]e|\/oidc|\/sso|prelogin|callback/i;
+function isSigninUrl(u) {
+  try { const x = new URL(u); return x.hostname !== "ui.awin.com" || SIGNIN_PATH.test(x.pathname); } catch (e) { return false; }
+}
+// Is this tab on a sign-in page now? null: the tab is gone. On ui.awin.com a visible password box counts
+// too. loading: while waiting for a sign-in, a tab still loading counts as on it (a sign-in redirect may
+// be under way); elsewhere it doesn't (Awin's pages often keep loading).
+async function onSigninPage(tabId, loading) {
+  const t = await chrome.tabs.get(tabId).catch(() => null);
+  if (!t) return null;
+  const url = t.pendingUrl || t.url || "";
+  if (isSigninUrl(url) || (loading && t.status === "loading")) return true;
+  return !!(await inPage(tabId, () => Array.from(document.querySelectorAll('input[type="password"]')).some((e) => e.offsetWidth || e.offsetHeight)).catch(() => false));
+}
 const shortUrl = (u) => String(u || "").replace(/^https?:\/\//, "").slice(0, 90);
 function friendly(msg, url) {
   const m = String(msg || "unknown error");
@@ -306,7 +323,7 @@ async function awin(tabId, method, ...args) {
   }
   const t = await chrome.tabs.get(tabId).catch(() => null);
   const err = new Error(friendly(last && last.message, t && t.url));
-  err.raw = last && last.message; err.url = t && t.url; err.signin = !!(t && SIGNIN_URL.test(t.url || ""));
+  err.raw = last && last.message; err.url = t && t.url; err.signin = !!(t && (SIGNIN_URL.test(t.url || "") || isSigninUrl(t.url || "")));
   throw err;
 }
 async function scrapePage(tabId, key, mid) {
@@ -320,7 +337,7 @@ async function awinNav(tabId, method, ...args) {
   catch (e) {
     if (PAGE_GONE.test(e.message) || /removed|navigat|unloaded/i.test(e.message)) return { ok: true, navigating: true };
     const t = await chrome.tabs.get(tabId).catch(() => null);
-    return { ok: false, error: friendly(e.message, t && t.url), raw: e.message, signin: !!(t && SIGNIN_URL.test(t.url || "")) };
+    return { ok: false, error: friendly(e.message, t && t.url), raw: e.message, signin: !!(t && (SIGNIN_URL.test(t.url || "") || isSigninUrl(t.url || ""))) };
   }
 }
 const awinApply = (tabId, change, mid) => awinNav(tabId, "apply", change, mid);
@@ -334,7 +351,7 @@ const awinApply = (tabId, change, mid) => awinNav(tabId, "apply", change, mid);
 // what needed Awin is not done, and the report says so.
 const SIGNIN_WAIT_MS = 5 * 60 * 1000;
 const SIGNIN_POLL_MS = 4000;
-const SIGNIN_TRIES = 2; // sign-ins waited for by one read or fix, at most
+const SIGNIN_TRIES = 3; // sign-ins waited for by one read or fix, at most
 const gates = {};       // run id -> the sign-in being waited for
 // Signed in to Awin? A classic page fetched with the browser's cookies, as the setup's own check does
 async function awinSignedIn(mid) {
@@ -356,35 +373,98 @@ async function waitSignin(id, tabId) {
   const run = await mutate(id, (r) => { r.signin = { tabId, url: t && t.url, at: Date.now() }; });
   await runLog(id, "warn", "sign-in", `Awin asked to sign in (${shortUrl(t && t.url)}): waiting for the TC`);
   // The TC must not miss it: a notification that stays until clicked (clicking it opens the tab that
-  // asked), a box on the record page, and the panel's link (with a short sound there)
+  // asked), a box on the record page and on the page in front, the panel's link (with a short sound),
+  // and the review's tab group opened, so the sign-in tab shows in the tab strip
   const nid = notify("Optimus IR: sign in to Awin", `MID ${run.awinId}: Awin asked you to sign in. Click here to sign in; the review goes on by itself after that (waits ${SIGNIN_WAIT_MS / 60000} min).`, run, { tag: "oirsignin", sticky: true });
-  const toast = (show) => run.originTabId != null && chrome.tabs.sendMessage(run.originTabId, { action: "oirSigninToast", show, runId: id, mid: run.awinId, minutes: SIGNIN_WAIT_MS / 60000 }).catch(() => {});
-  toast(true);
+  const info = { runId: id, mid: run.awinId, minutes: SIGNIN_WAIT_MS / 60000 };
+  const toastTabs = new Set();
+  const toast = async (show) => {
+    if (run.originTabId != null) chrome.tabs.sendMessage(run.originTabId, { action: "oirSigninToast", show, ...info }).catch(() => {});
+    if (!show) { for (const tid of toastTabs) chrome.scripting.executeScript({ target: { tabId: tid }, func: pageToast, args: [false, info] }).catch(() => {}); return; }
+    const windowId = await recordWindow(run);
+    const [front] = await chrome.tabs.query(windowId != null ? { active: true, windowId } : { active: true, lastFocusedWindow: true }).catch(() => []);
+    for (const tid of [front && front.id, tabId]) {
+      if (tid == null || tid === run.originTabId || toastTabs.has(tid)) continue;
+      // only where the extension may run (Salesforce, ui.awin.com): elsewhere it simply fails
+      if (await chrome.scripting.executeScript({ target: { tabId: tid }, func: pageToast, args: [true, info] }).then(() => true, () => false)) toastTabs.add(tid);
+    }
+  };
+  await toast(true);
+  if (t && t.groupId != null && t.groupId >= 0) chrome.tabGroups.update(t.groupId, { collapsed: false }).catch(() => {});
   const end = Date.now() + SIGNIN_WAIT_MS;
+  // Signed in again: the tab that asked has left the sign-in pages (the TC signed in there) and Awin
+  // says signed in. The TC may sign in in another tab instead: then Awin must say so 3 times in a row
+  // and the tab that asked must not be the one in front (never pulled away while the TC is on it).
+  let saidYes = 0;
   try {
     while (Date.now() < end) {
       await sleep(SIGNIN_POLL_MS);
       await stopCheck(id);
-      if (await awinSignedIn(run.awinId)) {
-        await runLog(id, "info", "sign-in", "signed in again: going on from the pages that asked");
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      const there = tab ? await onSigninPage(tabId, true) : null;
+      const yes = await awinSignedIn(run.awinId);
+      saidYes = yes ? saidYes + 1 : 0;
+      const done = yes && (!tab || !there || (!tab.active && saidYes >= 3));
+      if (done) {
+        await runLog(id, "info", "sign-in", "signed in again: going back to the pages that asked");
         return true;
       }
+      await toast(true); // the TC may have moved to another tab
     }
     await runLog(id, "error", "sign-in", `no sign-in after ${SIGNIN_WAIT_MS / 60000} minutes: going on without the pages that need it`);
     return false;
   } finally {
     chrome.notifications.clear(nid, () => void chrome.runtime.lastError);
-    toast(false);
+    await toast(false);
     await mutate(id, (r) => { delete r.signin; });
   }
 }
-// Awin asked to sign in in this tab: waits for the sign-in, then opens the tab's page again.
-// false: no sign-in in time (or the tab is gone), so the caller reports "sign-in needed" as before.
+// The sign-in box, put into a page by chrome.scripting (runs in the page: no outside names). The
+// same box as content/hook.js shows on the record page.
+function pageToast(show, info) {
+  const old = document.getElementById("oir-signin-toast");
+  if (old) old.remove();
+  if (!show) return;
+  const box = document.createElement("div");
+  box.id = "oir-signin-toast";
+  box.setAttribute("role", "alert");
+  box.style.cssText = "position:fixed;top:72px;right:16px;z-index:2147483647;max-width:340px;background:#fff4e5;color:#5c3200;" +
+    "border-left:4px solid #d97706;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:10px 12px;" +
+    "font:13px/1.45 -apple-system,'Segoe UI',system-ui,sans-serif";
+  const title = document.createElement("b");
+  title.textContent = `🔎 Internal Review · MID ${info.mid}`;
+  const text = document.createElement("div");
+  text.textContent = `Awin asked you to sign in. The review waits ${info.minutes} min and goes on by itself once you're signed in.`;
+  const go = document.createElement("a");
+  go.href = "#"; go.textContent = "Sign in to Awin";
+  go.style.cssText = "color:#014486;font-weight:600;cursor:pointer;margin-right:12px";
+  go.addEventListener("click", (e) => { e.preventDefault(); try { chrome.runtime.sendMessage({ action: "oirShowSignin", runId: info.runId }).catch(() => {}); } catch (err) { /* reloaded */ } });
+  const hide = document.createElement("a");
+  hide.href = "#"; hide.textContent = "Hide";
+  hide.style.cssText = "color:#666;cursor:pointer";
+  hide.addEventListener("click", (e) => { e.preventDefault(); box.remove(); });
+  const row = document.createElement("div");
+  row.style.marginTop = "6px";
+  row.append(go, hide);
+  box.append(title, text, row);
+  document.body.append(box);
+}
+// Awin asked to sign in in this tab: waits for the sign-in, then opens again, in this same tab, the page
+// it was on (after a sign-in Awin lands on its home page, not on the page that asked). A tab the TC is
+// signing in on right now is left alone until they're done. false: no sign-in in time (or the tab is
+// gone), so the caller reports "sign-in needed" as before.
 async function signinThenBack(id, tabId) {
   if (!(await signinGate(id, tabId))) return false;
   await stopCheck(id);
+  for (const end = Date.now() + SIGNIN_WAIT_MS; Date.now() < end; await sleep(SIGNIN_POLL_MS)) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) return false;
+    if (!t.active || !(await onSigninPage(tabId, true))) break;
+    await stopCheck(id);
+  }
   const url = tabUrls[tabId];
   if (!url || !(await chrome.tabs.update(tabId, { url }).catch(() => null))) return false;
+  await runLog(id, "info", "sign-in", `back to ${shortUrl(url)}`);
   await waitForLoad(tabId);
   await stopCheck(id);
   return true;
@@ -652,6 +732,7 @@ async function readPage(id, p, tabId, mid) {
     await stopCheck(id); // no new try, no reload after Stop
     const t0 = Date.now();
     r = await withTimeout(p.key === "testtx" ? readTestTx(tabId, mid) : scrapePage(tabId, p.key, mid), plan.ms);
+    if (!r.signin && !plan.done(r) && await onSigninPage(tabId)) r = { ok: false, signin: true }; // not reloaded under the TC
     await runLog(id, "debug", p.name, `try ${i}/${plan.tries}: ${r.signin ? "sign-in asked" : r.ok ? "read" : r.error || "failed"} in ${Math.round((Date.now() - t0) / 1000)} s`);
     // sign-in asked: wait for the TC, then read this page again (the try doesn't count)
     if (r.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tabId)) { i--; continue; }
@@ -1014,7 +1095,7 @@ async function applyOne(id, change) {
       if (r.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
       if (!r.ok) {
         entry.error = r.error || "failed";
-        if (i < attempts && !r.needsInput) { await chrome.tabs.reload(tab.id); await settle(tab.id); continue; }
+        if (i < attempts && !r.needsInput && !(await onSigninPage(tab.id))) { await chrome.tabs.reload(tab.id); await settle(tab.id); continue; }
         return entry;
       }
       if (r.noop) { // already right: nothing was saved
