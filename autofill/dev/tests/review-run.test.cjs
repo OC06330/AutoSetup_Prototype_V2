@@ -77,7 +77,7 @@ const store = {};
 const created = [], groupTitles = [];
 const tabs = new Map();
 let nextTab = 1;
-const listeners = { msg: [], updated: [], alarm: [] };
+const listeners = { msg: [], updated: [], alarm: [], removed: [] };
 const sidePanelCalls = [];
 let sidePanelFails = false, windowsCreated = 0;
 const chrome = {
@@ -97,13 +97,14 @@ const chrome = {
   tabs: {
     create: async ({ url, windowId }) => { created.push({ url, windowId }); const tab = { id: nextTab++, url, status: "complete", windowId: windowId || 9 }; tabs.set(tab.id, tab); return tab; },
     get: async (id) => { if (!tabs.has(id)) throw new Error("No tab with id: " + id); return tabs.get(id); },
-    remove: async (id) => { tabs.delete(id); },
+    remove: async (id) => { tabs.delete(id); listeners.removed.slice().forEach((f) => f(id)); },
     update: async (id) => tabs.get(id),
     reload: async (id) => { setTimeout(() => listeners.updated.slice().forEach((f) => f(id, { status: "loading" })), 20); },
     query: async () => [],
     group: async () => 1,
     sendMessage: async (id, msg) => { await sleep(50); ev("SF " + msg.action); return msg.action === "oirSfUpdate" ? { ok: true, set: msg.updates.map((u) => u.field), same: [], notfound: [], problem: [] } : { ok: true, mentioned: true }; },
-    onUpdated: { addListener: (f) => listeners.updated.push(f), removeListener: (f) => { const i = listeners.updated.indexOf(f); if (i >= 0) listeners.updated.splice(i, 1); } }
+    onUpdated: { addListener: (f) => listeners.updated.push(f), removeListener: (f) => { const i = listeners.updated.indexOf(f); if (i >= 0) listeners.updated.splice(i, 1); } },
+    onRemoved: { addListener: (f) => listeners.removed.push(f), removeListener: (f) => { const i = listeners.removed.indexOf(f); if (i >= 0) listeners.removed.splice(i, 1); } }
   },
   tabGroups: { update: async (g, o) => { groupTitles.push(o); } },
   windows: { update: async () => {}, get: async () => null, create: async () => { windowsCreated++; return { id: 5 }; }, onFocusChanged: { addListener: () => {} }, onRemoved: { addListener: () => {} }, WINDOW_ID_NONE: -1 },
@@ -215,12 +216,16 @@ const ENDED = ["done", "failed", "waiting_sf", "blocked"];
     const fixesBefore = fixes();
     const r = await send({ action: "oirStop", runId: k.slice(7) });
     const right = store[k];
-    await sleep(2500); // reads already under way finish, then the run ends
+    const awinOpen = () => [...tabs.values()].filter((t) => /ui\.awin\.com/.test(t.url || "")).length;
+    const openRightAway = awinOpen(), createdAtStop = created.length;
+    await sleep(2500); // the run ends
     const end = store[k];
     checks.push(
       ["stop: accepted while reading", r.ok === true && right.state === "stopped", JSON.stringify(r) + " " + right.state],
       ["stop: stays stopped", end.state === "stopped" && /stopped by you/.test(end.error || ""), end.state + " " + end.error],
       ["stop: no fix starts after Stop", fixes() === fixesBefore, `${fixes() - fixesBefore} fix(es) after Stop`],
+      ["stop: the review's Awin tabs close at once", openRightAway === 0, `${openRightAway} still open`],
+      ["stop: no tab opens after Stop", created.length === createdAtStop, `${created.length - createdAtStop} opened after Stop`],
       ["stop: test transactions kept, Salesforce and Chatter untouched",
         count("DELETE test transactions") === deletes && count("SF oirPostChatter") === posts && count("SF oirSfUpdate") === sfUpdates && state.testtx.rows.length === 2, ""],
       ["stop: no step shown as failed because of Stop", !(end.steps || []).some((st) => st.status === "fail" && /stopped by you/.test(st.detail || "")), JSON.stringify(end.steps)],

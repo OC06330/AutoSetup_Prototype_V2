@@ -100,16 +100,23 @@ function mutate(id, fn) {
 }
 // ---------- stop ----------
 // The TC can stop a review from the panel (oirStop) while it reads or fixes. The run is marked
-// "stopped" at once (mutate keeps it so). Its code then ends at the next step or tab: no new read or
-// fix starts. Fixes already saved stay saved, test transactions not deleted yet stay, and Salesforce
-// and Chatter are not updated.
+// "stopped" (mutate keeps it so) and every Awin tab it has open is closed at once, so whatever was
+// reading or saving there ends. Nothing queued goes on: no new tab, step, retry, reload or wait.
+// Fixes already saved stay saved (a save under way at that moment may or may not have gone through),
+// test transactions not deleted yet stay, and Salesforce and Chatter are not updated.
 const STOPPED = "stopped by you";
 const STOPPABLE = ["running", "applying"];
 function stoppedError() { const e = new Error(STOPPED); e.oirStopped = true; return e; }
+const stoppedNow = new Set(); // run ids stopped while this worker runs: checked without waiting for storage
+const runTabs = {};           // run id -> its open Awin tabs (closed all at once by Stop)
 async function stopCheck(id) {
+  if (stoppedNow.has(id)) throw stoppedError();
   const r = await getRun(id);
-  if (r && r.stopped) throw stoppedError();
+  if (r && r.stopped) { stoppedNow.add(id); throw stoppedError(); }
 }
+const stopTabId = (tabId) => Object.keys(runTabs).find((id) => runTabs[id].has(tabId));
+// For loops that work in one tab (retries, reloads, waits): stops when the tab's run was stopped
+function tabCheck(tabId) { const id = stopTabId(tabId); if (id && stoppedNow.has(id)) throw stoppedError(); }
 async function stopRun(id) {
   let was = null;
   await mutate(id, (r) => {
@@ -120,7 +127,11 @@ async function stopRun(id) {
     (r.steps || []).forEach((st) => { if (st.status === "running") { st.status = "skip"; st.detail = STOPPED; } });
   });
   if (!STOPPABLE.includes(was)) return { ok: false, error: was === "salesforce" ? "Salesforce is being updated: it can't be stopped now" : "this review is not running" };
-  await runLog(id, "warn", "run", "stopped by the TC from the panel");
+  stoppedNow.add(id);
+  const open = Array.from(runTabs[id] || []);
+  for (const t of open) await closeTab(t);
+  await closeGroup(id);
+  await runLog(id, "warn", "run", `stopped by the TC from the panel: ${open.length} Awin tab(s) closed`);
   return { ok: true };
 }
 
@@ -190,10 +201,12 @@ chrome.notifications.onClicked.addListener(async (nid) => {
 function waitForLoad(tabId, ms = TAB_LOAD_MS) {
   return new Promise((resolve) => {
     let done = false;
-    const finish = (ok) => { if (done) return; done = true; chrome.tabs.onUpdated.removeListener(l); clearTimeout(timer); resolve(ok); };
+    const finish = (ok) => { if (done) return; done = true; chrome.tabs.onUpdated.removeListener(l); if (chrome.tabs.onRemoved) chrome.tabs.onRemoved.removeListener(gone); clearTimeout(timer); resolve(ok); };
     const l = (id, info) => { if (id === tabId && info.status === "complete") finish(true); };
+    const gone = (id) => { if (id === tabId) finish(false); }; // closed (e.g. by Stop): no point waiting
     const timer = setTimeout(() => finish(false), ms);
     chrome.tabs.onUpdated.addListener(l);
+    if (chrome.tabs.onRemoved) chrome.tabs.onRemoved.addListener(gone);
     chrome.tabs.get(tabId).then((t) => { if (t.status === "complete") finish(true); }).catch(() => finish(false));
   });
 }
@@ -221,12 +234,19 @@ async function openBg(run, url) {
   await stopCheck(run.id); // a stopped run opens no new tab
   const windowId = await recordWindow(run);
   const tab = await chrome.tabs.create(windowId != null ? { url, active: false, windowId } : { url, active: false });
-  if ((await getRun(run.id) || {}).stopped) { await closeTab(tab.id); throw stoppedError(); }
+  (runTabs[run.id] = runTabs[run.id] || new Set()).add(tab.id);
+  const stopped = async () => { if (stoppedNow.has(run.id)) { await closeTab(tab.id); throw stoppedError(); } };
+  await stopped();
   await addToGroup(run.id, run.awinId, tab.id);
+  await stopped();
   await waitForLoad(tab.id);
+  await stopped();
   return tab;
 }
-const closeTab = async (tabId) => { try { await chrome.tabs.remove(tabId); } catch (e) { /* closed */ } };
+const closeTab = async (tabId) => {
+  for (const id of Object.keys(runTabs)) { runTabs[id].delete(tabId); if (!runTabs[id].size) delete runTabs[id]; }
+  try { await chrome.tabs.remove(tabId); } catch (e) { /* closed */ }
+};
 async function closeGroup(id, keep) {
   const run = await getRun(id);
   if (!run || run.groupId == null) return;
@@ -266,8 +286,10 @@ async function awin(tabId, method, ...args) {
   for (let i = 1; i <= 3; i++) {
     // the tab was already waited for when it opened: a short wait here, so a page that keeps "loading"
     // can't use up the read's time limit before the page script even starts
+    tabCheck(tabId);
     try { await waitForLoad(tabId, 15000); return await awinOnce(tabId, method, args); }
     catch (e) {
+      tabCheck(tabId);
       last = e;
       if (!PAGE_GONE.test(e.message)) break;
       L.warn("page", `${method}: the page reloaded or redirected while being read (${e.message}), try ${i}/3`);
@@ -319,6 +341,7 @@ async function readTestTx(tabId, mid) {
 // After a click that may reload the page: wait for the reload only if one starts (Ajax saves
 // don't reload), instead of a fixed pause
 async function settle(tabId) {
+  tabCheck(tabId);
   const t = await chrome.tabs.get(tabId).catch(() => null);
   const started = (t && t.status === "loading") || await new Promise((res) => {
     let done = false;
@@ -411,10 +434,12 @@ async function readSiteFull(run) {
   let best = null;
   const errors = [];
   for (const url of urls) {
+    await stopCheck(run.id);
     const r = await withTimeout((async () => {
       const tab = await openBg(run, url);
       try {
         for (let i = 1; i <= 3; i++) {
+          tabCheck(tab.id);
           try {
             await waitForLoad(tab.id, 20000);
             await sleep(2000); // late scripts (window.Shopify)
@@ -534,6 +559,7 @@ async function readPage(id, p, tabId, mid) {
   const plan = READ_PLAN[p.key] || READ_PLAN.default;
   let r;
   for (let i = 1; i <= plan.tries; i++) {
+    await stopCheck(id); // no new try, no reload after Stop
     const t0 = Date.now();
     r = await withTimeout(p.key === "testtx" ? readTestTx(tabId, mid) : scrapePage(tabId, p.key, mid), plan.ms);
     await runLog(id, "debug", p.name, `try ${i}/${plan.tries}: ${r.ok ? "read" : r.error || "failed"} in ${Math.round((Date.now() - t0) / 1000)} s`);
@@ -780,6 +806,7 @@ async function applyMainBatch(id, changes) {
   const log = (level, ...m) => runLog(id, level, "Main settings", ...m);
   // one short call into the page; a reload in between is waited for, not an error
   const call = async (method, ...args) => {
+    await stopCheck(id);
     try { return (await limit(awinOnce(tab.id, method, args), 10000, `page step "${method}"`)) || {}; }
     catch (e) {
       if (PAGE_GONE.test(e.message)) { await log("warn", `${method}: the page reloaded`); await waitForLoad(tab.id, 30000); await sleep(1000); return { gone: true }; }
@@ -884,6 +911,7 @@ async function applyOne(id, change) {
   const attempts = change.pageKey === "prejoin" ? PREJOIN_ATTEMPTS : 1;
   try {
     for (let i = 1; i <= attempts; i++) {
+      await stopCheck(id);
       const r = await awinApply(tab.id, change, run.awinId);
       await runLog(id, r.ok ? "debug" : "warn", "fix", `${change.area} · ${change.field} (try ${i}):`, r);
       if (r.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
@@ -930,6 +958,7 @@ async function deleteTestTransactions(id, change) {
   const tab = await openBg(run, pageDef("testtx").url());
   try {
     for (let i = 1; i <= 5; i++) {
+      await stopCheck(id);
       const found = await testTxSearch(tab.id, run.awinId);
       if (found.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
       if (!found.ok) { entry.error = found.error; break; }
