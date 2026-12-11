@@ -327,7 +327,7 @@ const awinApply = (tabId, change, mid) => awinNav(tabId, "apply", change, mid);
 // page again in its tab and goes on from there. Nothing is typed in for the TC: the sign-in (SSO,
 // password, MFA) stays theirs. After SIGNIN_WAIT_MS without a sign-in, the run goes on as before:
 // what needed Awin is not done, and the report says so.
-const SIGNIN_WAIT_MS = 30 * 60 * 1000;
+const SIGNIN_WAIT_MS = 5 * 60 * 1000;
 const SIGNIN_POLL_MS = 4000;
 const SIGNIN_TRIES = 2; // sign-ins waited for by one read or fix, at most
 const gates = {};       // run id -> the sign-in being waited for
