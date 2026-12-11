@@ -1,18 +1,19 @@
 // The Internal Review panel (Optimus IR's popup, folded into the AutoSetup prototype). Moonfill's 🔎 IR
-// button on an Implementation record opens it in a small window of its own, tied to that record's tab
-// (?tab=<id>&mid=<MID from the record>). Start a review (MID + "signed in" are required), and follow
+// button on an Implementation record opens it in Chrome's side panel, docked next to the page (a small
+// window of its own if the side panel can't open), tied to that record's tab (?tab=<id>&mid=<MID from
+// the record>). Start a review (MID + "signed in" are required), and follow
 // every run step by step, like Moonfill's scan cards.
 // What the prototype adds: the MID comes from the record, the Awin sign-in is checked by itself (as the
 // setup does), and "Just open the IR tabs" does what the 🔎 IR button always did.
 const C = window.OIRChecks;
-const OIR_VERSION = "0.2.23";
+const OIR_VERSION = "0.2.24";
 const PREFIX = "oirRun_";
 const DONE_VISIBLE_MS = 10 * 60 * 1000;
 const ACTIVE = ["running", "applying", "salesforce"];
 const BUSY = [...ACTIVE, "held"]; // held: waiting for the TC before the test transactions are deleted
 const STATE = {
   running: "Reading the Awin UI…", applying: "Fixing…", salesforce: "Updating Salesforce…",
-  held: "Waiting for you: check before the test transactions are deleted", waiting_sf: "Salesforce step pending", done: "Done", blocked: "Stopped", failed: "Failed"
+  held: "Waiting for you: check before the test transactions are deleted", waiting_sf: "Salesforce step pending", done: "Done", blocked: "Stopped", failed: "Failed", stopped: "Stopped"
 };
 const ICON = { running: null, ok: "✅", fail: "❌", skip: "➖", hold: "⏸️" };
 const RES = { pass: "✅", fail: "❌", review: "⚠️", skipped: "➖" };
@@ -20,6 +21,8 @@ const RES = { pass: "✅", fail: "❌", review: "⚠️", skipped: "➖" };
 let view = "scans";
 let activeTab = null;
 let copied = "";
+let confirmStop = ""; // the run whose Stop was clicked once: a second click within 4 s stops it
+const STOPPABLE = ["running", "applying"];
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -64,17 +67,50 @@ async function askTab(tabId, action, extra) {
 
 // After Run, or when a review of this record is running / just finished: no automatic Chatter
 // search, only a button to start a new review (the form starts empty)
-function startAgainBox(text) {
+// "Start a new review" stays grey while that review is in progress: the TC stops it first (Stop review)
+// or waits for it to end. renderRuns() unlocks it when the run's state changes.
+function startAgainBox(text, run) {
   const box = document.getElementById("start");
   box.textContent = "";
-  box.append(h("div", { class: "box" }, h("div", {}, text),
-    h("button", { class: "primary", onclick: () => renderStart({ force: true }) }, "Start a new review")));
+  const btn = h("button", { class: "primary", "data-run": run ? run.id : null, onclick: () => renderStart({ force: true }) }, "Start a new review");
+  box.append(h("div", { class: "box" }, h("div", {}, text), btn, h("div", { class: "muted lock-note" })));
+  lockStart(run);
+}
+function lockStart(run) {
+  const btn = document.querySelector("#start button[data-run]");
+  if (!btn || !run || btn.dataset.run !== run.id) return;
+  const busy = BUSY.includes(run.state);
+  btn.disabled = busy;
+  btn.title = busy ? "A review is in progress: stop it first, or wait for it to end" : "";
+  const note = document.querySelector("#start .lock-note");
+  if (note) note.textContent = busy ? (run.state === "held" ? "Choose below (carry on or stop) before starting a new review." : "Stop the review in progress (Stop review below) to start a new one.") : "";
 }
 const RECENT_MS = 10 * 60 * 1000;
+
+// The panel reads the record (Chatter, record fields) only when asked: right after the 🔎 IR click that
+// opened it, or on Start IR / Start a new review. Never by itself (e.g. after the history is cleared, or
+// when Chrome shows the side panel again).
+let idle = false;
+const TAB_PARAM = Number(PARAMS.get("tab")) || null;
+async function consumeClick() {
+  const { oirPanelClick: c } = await chrome.storage.session.get("oirPanelClick").catch(() => ({}));
+  if (!c || Date.now() - (c.at || 0) > 15000 || (c.tabId && TAB_PARAM && c.tabId !== TAB_PARAM)) return false;
+  await chrome.storage.session.remove("oirPanelClick").catch(() => {});
+  return true;
+}
+function idleBox() {
+  const box = document.getElementById("start");
+  box.textContent = "";
+  idle = true;
+  box.append(h("div", { class: "box" }, h("h2", {}, "Internal Review"),
+    h("div", { class: "muted" }, "Nothing is read until you start: the record's checklist and fields are read when you click Start IR (or 🔎 IR on the record)."),
+    h("button", { class: "primary", onclick: () => renderStart({ force: true }) }, "Start IR")));
+}
 
 async function renderStart(opts = {}) {
   const box = document.getElementById("start");
   box.textContent = "";
+  idle = false;
   activeTab = await recordTab();
   const recId = ((activeTab && activeTab.url) || "").match(RECORD_URL);
   if (!opts.force && recId) {
@@ -85,12 +121,15 @@ async function renderStart(opts = {}) {
     if (recent) {
       startAgainBox(recent.state === "held"
         ? `A review of MID ${recent.awinId} is waiting for you below: check, then carry on or stop.`
+        : recent.state === "stopped"
+        ? `A review of MID ${recent.awinId} was stopped ${Math.round((Date.now() - recent.finishedAt) / 60000)} min ago for this record: see it below.`
         : ACTIVE.includes(recent.state)
         ? `A review of MID ${recent.awinId} is running for this record: follow it below.`
-        : `A review of MID ${recent.awinId} finished ${Math.round((Date.now() - recent.finishedAt) / 60000)} min ago for this record: see it below.`);
+        : `A review of MID ${recent.awinId} finished ${Math.round((Date.now() - recent.finishedAt) / 60000)} min ago for this record: see it below.`, recent);
       return;
     }
   }
+  if (!opts.force && !opts.fromClick) { idleBox(); return; }
   const draft = (await chrome.storage.session.get("oirDraft")).oirDraft || {};
 
   const pick = (name, opts, cur) => h("select", { name }, ...opts.map((o) => h("option", { value: o, selected: o === cur }, o)));
@@ -107,7 +146,7 @@ async function renderStart(opts = {}) {
   // Run is never greyed out: clicked too early, it says what's missing (or starts once the record is read)
   const run = h("button", { type: "submit", class: "primary" }, "Run Internal Review");
   // For a TC who knows the details aren't on the record or in Chatter: all the fields at once, no waiting
-  const byHand = h("button", { type: "button", class: "by-hand", onclick: () => openByHand() }, "Enter the details by hand");
+  const byHand = h("button", { type: "button", class: "by-hand", onclick: () => openByHand() }, "Manually add information");
   const form = h("form", {}, title,
     h("label", { class: "row" }, h("span", {}, "MID of the programme to review"), midInput, midFrom),
     h("label", { class: "check" }, signed, h("span", {}, "I'm signed in to ui.awin.com in this browser")),
@@ -153,6 +192,8 @@ async function renderStart(opts = {}) {
     validate();
   }
 
+  // byHand: "Manually add information" was clicked: the automatic reading of the inputs stops, and
+  // what it found is not used (the record's other fields are still read: the review needs them)
   const state = { checklist: null, record: null, missing: [], pre: {}, tabError: "", problems: [], byHand: false, pending: false, starting: false };
   const spin = (el, text) => { el.textContent = ""; el.append(h("span", { class: "spin" }), " " + text); };
 
@@ -207,14 +248,14 @@ async function renderStart(opts = {}) {
     const collected = { recordId: state.record.recordId, recordUrl: state.record.recordUrl, sf: state.record.sf, checklist: cl };
     const res = await chrome.runtime.sendMessage({
       action: "oirStart", mid, signedIn, inputs, tabId: activeTab.id, collected,
-      inputsSource: [cl.recordChecklist && "record", cl.setupNote && "setup note", cl.checklistPost && "checklist", (!cl.found || state.missing.length || state.byHand) && "form"].filter(Boolean).join(" + ") || "form"
+      inputsSource: state.byHand ? "form" : [cl.recordChecklist && "record", cl.setupNote && "setup note", cl.checklistPost && "checklist", (!cl.found || state.missing.length) && "form"].filter(Boolean).join(" + ") || "form"
     });
     if (!res || !res.ok) { L.error("popup", "could not start:", res && res.error); err.textContent = (res && res.error) || "Could not start."; state.starting = false; return; }
     L.info("popup", `review started for MID ${mid}`, res.runId);
     // clear the form and its saved draft, so reopening the popup does not start over
     await chrome.storage.session.remove("oirDraft");
     form.reset();
-    startAgainBox(`Review of MID ${mid} started: follow it below.`);
+    startAgainBox(`Review of MID ${mid} started: follow it below.`, { id: res.runId, state: "running" });
   }
 
   // The input fields, each added once: the ones still missing after the search, or all of them by hand.
@@ -237,21 +278,17 @@ async function renderStart(opts = {}) {
     el.dataset.field = name;
     clFields.append(el);
   }
-  // Fields opened by hand before the search finished: what it found goes into the ones still empty
-  function fillEmptyFields() {
-    const pre = state.pre;
-    const set = (name, value) => { const el = form.elements[name]; if (el && !String(el.value || "").trim() && value !== undefined && value !== null && value !== "") el.value = value; };
-    set("commissionValue", pre.commissionValue);
-    if (pre.commissionValue && form.elements.commissionValue && form.elements.commissionValue.value === String(pre.commissionValue) && pre.commissionType) form.elements.commissionType.value = pre.commissionType;
-    set("validationDays", pre.validationDays);
-    set("offerOverride", pre.offerOverride);
-  }
   function openByHand() {
     state.byHand = true;
     byHand.hidden = true;
-    for (const name of FIELDS.slice(0, 4)) addField(name);
-    // stop the Chatter search, so the record's other fields are read straight away
+    state.pre = {}; // nothing from the automatic reading: only what the TC types
+    for (const el of Array.from(clFields.children)) el.remove();
+    for (const name of FIELDS) addField(name); // tracking fee included (optional)
+    // stop the automatic reading (marketing checklist, setup note, Chatter) now; the record's other
+    // fields are read straight away
     if (!state.checklist && activeTab) askTab(activeTab.id, "oirStopSearch").catch(() => {});
+    clStatus.textContent = "";
+    clStatus.append(h("div", { class: "muted" }, "Automatic reading stopped: fill in the details below."));
     const first = clFields.querySelector('[name="commissionValue"]');
     if (first) first.focus();
     validate();
@@ -271,12 +308,17 @@ async function renderStart(opts = {}) {
   // the record tab stays on Chatter (loading older posts if needed) until the post is read
   const t0 = Date.now();
   spin(clStatus, "Reading the record's marketing checklist, then the setup note and “Implementation Checklist” in Chatter…");
-  const tick = setInterval(() => spin(clStatus, `Reading the record's marketing checklist, then the setup note and “Implementation Checklist” in Chatter… ${Math.round((Date.now() - t0) / 1000)} s (loading older posts if needed)`), 1000);
+  const tick = setInterval(() => !state.byHand && spin(clStatus, `Reading the record's marketing checklist, then the setup note and “Implementation Checklist” in Chatter… ${Math.round((Date.now() - t0) / 1000)} s (loading older posts if needed)`), 1000);
   let cl;
   const midNow = midInput.value.trim();
   try { cl = await askTab(activeTab.id, "oirChecklist", /^\d{3,}$/.test(midNow) ? { mid: midNow } : {}); } catch (e) { cl = { ok: false, error: e.message }; }
   clearInterval(tick);
-  if (!cl || !cl.ok) {
+  if (state.byHand && cl && cl.ok) {
+    // stopped by "Manually add information": its findings are not used
+    state.checklist = cl.checklist;
+    state.missing = [];
+    validate();
+  } else if (!cl || !cl.ok) {
     L.error("popup", "reading the Chatter failed:", cl && cl.error);
     state.tabError = "could not read the record: reload the Salesforce page";
     clStatus.textContent = ""; clStatus.append(h("div", { class: "err" }, (cl && cl.error) || "Could not read the record. Reload the page and try again."));
@@ -284,26 +326,27 @@ async function renderStart(opts = {}) {
     startWhenRead();
     return;
   }
-  state.checklist = cl.checklist;
-  if (cl.checklist.setupNote) fillMid(cl.checklist.setupNote.mid, "the setup note");
-  state.pre = cl.checklist.inputs || {};
-  state.missing = cl.checklist.found ? cl.checklist.missing : C.missingInputs({});
-  clStatus.textContent = "";
-  const k = cl.checklist;
-  // where the inputs come from: the record's marketing checklist, then the setup note (the backup), then
-  // the checklist post (the contract's approval), then the form
-  const from = k.recordChecklist
-    ? `the record's marketing checklist${k.setupNote ? " (setup note as backup)" : ""}${k.checklistPost ? " (approval from “Implementation Checklist”)" : ""}`
-    : k.setupNote ? (k.checklistPost ? "the setup note (approval from “Implementation Checklist”)" : "the setup note") : "“Implementation Checklist”";
-  if (k.stopped && !k.found) clStatus.append(h("div", { class: "muted" }, "Chatter search stopped: enter the details below."));
-  else if (!k.found) clStatus.append(h("div", { class: "warn-line" }, `Nothing on the record's marketing checklist, and no setup note and no “Implementation Checklist” in the ${k.posts || 0} post(s) of this record's Chatter. Fill in the inputs:`));
-  else if (state.missing.length) clStatus.append(h("div", { class: "warn-line" }, `Read from ${from}, but some inputs are missing. Fill them in:`));
-  else clStatus.append(h("div", { class: "ok-line" }, `✅ From ${from}: `, C.inputsLine(state.pre)));
-  if (k.setupNote && k.setupNote.mid && midInput.value.trim() && k.setupNote.mid !== midInput.value.trim()) clStatus.append(h("div", { class: "warn-line" }, `The setup note is for MID ${k.setupNote.mid}.`));
-  for (const d of k.differences || []) clStatus.append(h("div", { class: "muted" }, `${d}.`));
-  for (const name of FIELDS) if (state.missing.includes(name)) addField(name);
-  if (state.byHand) fillEmptyFields();
-  validate();
+  if (!state.byHand) {
+    state.checklist = cl.checklist;
+    if (cl.checklist.setupNote) fillMid(cl.checklist.setupNote.mid, "the setup note");
+    state.pre = cl.checklist.inputs || {};
+    state.missing = cl.checklist.found ? cl.checklist.missing : C.missingInputs({});
+    clStatus.textContent = "";
+    const k = cl.checklist;
+    // where the inputs come from: the record's marketing checklist, then the setup note (the backup), then
+    // the checklist post (the contract's approval), then the form
+    const from = k.recordChecklist
+      ? `the record's marketing checklist${k.setupNote ? " (setup note as backup)" : ""}${k.checklistPost ? " (approval from “Implementation Checklist”)" : ""}`
+      : k.setupNote ? (k.checklistPost ? "the setup note (approval from “Implementation Checklist”)" : "the setup note") : "“Implementation Checklist”";
+    if (k.stopped && !k.found) clStatus.append(h("div", { class: "muted" }, "Chatter search stopped: enter the details below."));
+    else if (!k.found) clStatus.append(h("div", { class: "warn-line" }, `Nothing on the record's marketing checklist, and no setup note and no “Implementation Checklist” in the ${k.posts || 0} post(s) of this record's Chatter. Fill in the inputs:`));
+    else if (state.missing.length) clStatus.append(h("div", { class: "warn-line" }, `Read from ${from}, but some inputs are missing. Fill them in:`));
+    else clStatus.append(h("div", { class: "ok-line" }, `✅ From ${from}: `, C.inputsLine(state.pre)));
+    if (k.setupNote && k.setupNote.mid && midInput.value.trim() && k.setupNote.mid !== midInput.value.trim()) clStatus.append(h("div", { class: "warn-line" }, `The setup note is for MID ${k.setupNote.mid}.`));
+    for (const d of k.differences || []) clStatus.append(h("div", { class: "muted" }, `${d}.`));
+    for (const name of FIELDS) if (state.missing.includes(name)) addField(name);
+    validate();
+  }
 
   // 2. Record fields
   spin(recStatus, "Reading the record's fields…");
@@ -355,10 +398,59 @@ function holdBox(run) {
   return box;
 }
 
+// A short sound when a review starts waiting for a sign-in (once per wait). Chrome may keep an extension
+// page silent until it has been clicked: then the notification and the box on the record page remain.
+const beeped = new Set();
+function beep() {
+  try {
+    const ctx = new AudioContext();
+    [[880, 0], [660, 0.18]].forEach(([f, t]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.2, ctx.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.16);
+      o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.17);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 800);
+  } catch (e) { /* no sound here */ }
+}
+
+// Awin asked to sign in during the review: a link to the tab that asked. The review waits, and goes on
+// by itself from that page once the TC is signed in.
+function signinBox(run) {
+  const link = h("a", { href: "#", onclick: (e) => { e.preventDefault(); chrome.runtime.sendMessage({ action: "oirShowSignin", runId: run.id }).catch(() => {}); } }, "Sign in to Awin");
+  return h("div", { class: "warn-line signin" }, "Awin asked you to sign in (the session ran out). ", link,
+    h("div", { class: "muted" }, "Sign in there: the review goes on by itself from the page where it stopped."));
+}
+
+// Stop a review that is reading or fixing. Two clicks, so a stray one doesn't stop it.
+function stopButton(run) {
+  const sure = confirmStop === run.id;
+  const b = h("button", { class: "stop", title: "Stops the review: no new read or fix starts. Fixes already made stay made; test transactions are kept; Salesforce and Chatter are not updated",
+    onclick: async () => {
+      if (!sure) {
+        confirmStop = run.id; renderRuns();
+        setTimeout(() => { if (confirmStop === run.id) { confirmStop = ""; renderRuns(); } }, 4000);
+        return;
+      }
+      confirmStop = "";
+      b.disabled = true; b.textContent = "Stopping…";
+      const r = await chrome.runtime.sendMessage({ action: "oirStop", runId: run.id }).catch((e) => ({ ok: false, error: e.message }));
+      if (!r || !r.ok) { L.warn("popup", "stop:", r && r.error); b.textContent = (r && r.error) || "Could not stop"; }
+    } }, sure ? "Click again to stop" : "Stop review");
+  return b;
+}
+
 function card(run) {
   const el = h("div", { class: `box run ${run.state}` });
   el.append(h("div", {}, h("b", {}, run.name || "Programme"), ` · MID ${run.awinId}`));
-  el.append(h("div", { class: "status" }, STATE[run.state] || run.state, run.error ? `: ${run.error}` : ""));
+  el.append(h("div", { class: "status" }, run.signin && STOPPABLE.includes(run.state) ? "Waiting for you: sign in to Awin" : STATE[run.state] || run.state, run.error ? `: ${run.error}` : ""));
+  if (run.signin && STOPPABLE.includes(run.state)) {
+    el.append(signinBox(run));
+    const k = run.id + "|" + run.signin.at;
+    if (!beeped.has(k)) { beeped.add(k); beep(); }
+  }
   el.append(h("div", { class: "muted" }, `Inputs (${run.inputsSource || "form"}): ${C.inputsLine(run.inputs)}`));
   if (view === "history") el.append(h("div", { class: "muted" }, new Date(run.startedAt).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })));
 
@@ -383,6 +475,7 @@ function card(run) {
   if (run.chatterText) el.append(h("details", {}, h("summary", {}, "Chatter comment"), h("pre", {}, run.chatterText)));
 
   const btns = h("div", {});
+  if (STOPPABLE.includes(run.state)) btns.append(stopButton(run));
   if (["waiting_sf", "done"].includes(run.state) && (!(run.sfUpdate && run.sfUpdate.ok) || !(run.chatter && run.chatter.ok))) {
     btns.append(h("button", { class: "primary", onclick: () => chrome.runtime.sendMessage({ action: "oirRetrySf", runId: run.id }) }, "Retry Salesforce + Chatter"));
   }
@@ -421,6 +514,8 @@ async function renderRuns() {
     c.querySelectorAll("details").forEach((d, i) => { d.dataset.k = r.id + i; if (openKeys.has(d.dataset.k)) d.open = true; });
     box.append(c);
   });
+  const lockId = (document.querySelector("#start button[data-run]") || {}).dataset;
+  if (lockId && lockId.run && all[PREFIX + lockId.run]) lockStart(all[PREFIX + lockId.run]);
   document.getElementById("historyBtn").textContent = view === "history" ? "← Back" : "History";
   const empty = document.getElementById("empty");
   empty.textContent = runs.length ? "" : view === "history" ? "No reviews yet." : "";
@@ -431,7 +526,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("v").textContent = `v${OIR_VERSION} · ${m.version_name || m.version}`;
   document.getElementById("opts").addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("autofill/options.html#review") }));
   document.getElementById("historyBtn").addEventListener("click", () => { view = view === "history" ? "scans" : "history"; renderRuns(); });
-  renderStart();
+  consumeClick().then((fromClick) => renderStart({ fromClick }));
   renderRuns();
-  chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && Object.keys(c).some((k) => k.startsWith(PREFIX))) renderRuns(); });
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area === "local" && Object.keys(c).some((k) => k.startsWith(PREFIX))) renderRuns();
+    // 🔎 IR clicked again while this panel waits for a start: that click starts it
+    if (area === "session" && c.oirPanelClick && c.oirPanelClick.newValue && idle) consumeClick().then((ok) => { if (ok && idle) renderStart({ fromClick: true }); });
+  });
 });

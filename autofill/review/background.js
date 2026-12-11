@@ -23,7 +23,7 @@ const TAB_LOAD_MS = 45000;
 const PREJOIN_ATTEMPTS = 3;
 const DELETE_MAX_STEPS = 30;
 // The IR's own version, then the build it runs in (shown in the panel and at the top of the Chatter report)
-const OIR_VERSION = "0.2.23";
+const OIR_VERSION = "0.2.24";
 const MANIFEST = chrome.runtime.getManifest();
 const VERSION = `${OIR_VERSION} (${MANIFEST.version_name || MANIFEST.version})`;
 const PAGE_FILES = ["autofill/review/lib/fields.js", "autofill/review/content/awin-page.js"];
@@ -67,7 +67,7 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   const active = Object.keys(all).filter((k) => k.startsWith(RUN_PREFIX) && ["running", "applying", "salesforce"].includes(all[k].state)).map((k) => all[k]);
   if (!active.length) { chrome.alarms.clear("oirWatchdog"); return; }
   for (const r of active) {
-    if (Date.now() - (r.updatedAt || r.startedAt) < STALL_MS) continue;
+    if (r.signin || Date.now() - (r.updatedAt || r.startedAt) < STALL_MS) continue; // waiting for the TC to sign in is not a stall
     const msg = `stopped by the watchdog: no progress for ${STALL_MS / 60000} minutes during "${r.step || "?"}". Copy the debug log and start the review again`;
     await mutate(r.id, (x) => {
       x.state = "failed"; x.error = msg; x.finishedAt = Date.now(); x.stalled = true;
@@ -87,9 +87,10 @@ function mutate(id, fn) {
   const next = (locks[id] || Promise.resolve()).then(async () => {
     const run = await getRun(id);
     if (!run) return null;
-    const wasStalled = run.stalled;
+    const wasStalled = run.stalled, wasStopped = run.stopped;
     await fn(run);
     if (wasStalled) { run.state = "failed"; run.stalled = true; }
+    if (wasStopped) { run.state = "stopped"; run.stopped = true; }
     run.updatedAt = Date.now();
     await saveRun(run);
     return run;
@@ -97,6 +98,44 @@ function mutate(id, fn) {
   locks[id] = next.catch(() => {});
   return next;
 }
+// ---------- stop ----------
+// The TC can stop a review from the panel (oirStop) while it reads or fixes. The run is marked
+// "stopped" (mutate keeps it so) and every Awin tab it has open is closed at once, so whatever was
+// reading or saving there ends. Nothing queued goes on: no new tab, step, retry, reload or wait.
+// Fixes already saved stay saved (a save under way at that moment may or may not have gone through),
+// test transactions not deleted yet stay, and Salesforce and Chatter are not updated.
+const STOPPED = "stopped by you";
+const STOPPABLE = ["running", "applying"];
+function stoppedError() { const e = new Error(STOPPED); e.oirStopped = true; return e; }
+const stoppedNow = new Set(); // run ids stopped while this worker runs: checked without waiting for storage
+const runTabs = {};           // run id -> its open Awin tabs (closed all at once by Stop)
+const tabUrls = {};           // tab id -> the page it was opened on (to go back there after a sign-in)
+async function stopCheck(id) {
+  if (stoppedNow.has(id)) throw stoppedError();
+  const r = await getRun(id);
+  if (r && r.stopped) { stoppedNow.add(id); throw stoppedError(); }
+}
+const stopTabId = (tabId) => Object.keys(runTabs).find((id) => runTabs[id].has(tabId));
+// For loops that work in one tab (retries, reloads, waits): stops when the tab's run was stopped
+function tabCheck(tabId) { const id = stopTabId(tabId); if (id && stoppedNow.has(id)) throw stoppedError(); }
+async function stopRun(id) {
+  let was = null;
+  await mutate(id, (r) => {
+    was = r.state;
+    if (!STOPPABLE.includes(r.state)) return;
+    r.stopped = true; r.state = "stopped"; r.step = "Stopped"; r.finishedAt = Date.now(); delete r.signin;
+    r.error = `${STOPPED}. No new read or fix was started; fixes already made stay made. Salesforce and Chatter were not updated`;
+    (r.steps || []).forEach((st) => { if (st.status === "running") { st.status = "skip"; st.detail = STOPPED; } });
+  });
+  if (!STOPPABLE.includes(was)) return { ok: false, error: was === "salesforce" ? "Salesforce is being updated: it can't be stopped now" : "this review is not running" };
+  stoppedNow.add(id);
+  const open = Array.from(runTabs[id] || []);
+  for (const t of open) await closeTab(t);
+  await closeGroup(id);
+  await runLog(id, "warn", "run", `stopped by the TC from the panel: ${open.length} Awin tab(s) closed`);
+  return { ok: true };
+}
+
 // Log: service worker console (chrome://extensions → Optimus IR → "service worker"), the run's
 // own log (Copy debug log in the popup) and, for warnings and errors, the record tab's console.
 const plain = (a) => (typeof a === "string" ? a : (() => { try { return JSON.stringify(a); } catch (e) { return String(a); } })());
@@ -124,13 +163,18 @@ function logMissing(id, pageName, res) {
 }
 
 // Steps shown in the popup: running -> ok / fail / skip
-const stepStart = (id, key, label) => mutate(id, (r) => {
-  r.steps = (r.steps || []).filter((s) => s.key !== key).concat({ key, label, status: "running" });
-  r.step = label;
-});
+const stepStart = async (id, key, label) => {
+  await stopCheck(id); // a stopped run starts no new step
+  return mutate(id, (r) => {
+    r.steps = (r.steps || []).filter((s) => s.key !== key).concat({ key, label, status: "running" });
+    r.step = label;
+  });
+};
 const stepEnd = async (id, key, status, detail) => {
   const run = await mutate(id, (r) => {
     const s = (r.steps || []).find((x) => x.key === key);
+    // a step cut short by Stop shows as stopped, not as failed
+    if (r.stopped && String(detail || "").includes(STOPPED)) { status = "skip"; detail = STOPPED; }
     if (s) { s.status = status; s.detail = detail || ""; }
   });
   const s = run && (run.steps || []).find((x) => x.key === key);
@@ -140,11 +184,16 @@ const stepEnd = async (id, key, status, detail) => {
   return run;
 };
 
-function notify(title, message, run) {
-  chrome.notifications.create(`oir|${run.id}|${Date.now()}`, { type: "basic", iconUrl: "autofill/review/icon128.png", title, message }, () => void chrome.runtime.lastError);
+function notify(title, message, run, opts = {}) {
+  const nid = `${opts.tag || "oir"}|${run.id}|${Date.now()}`;
+  const o = { type: "basic", iconUrl: "autofill/review/icon128.png", title, message };
+  if (opts.sticky) { o.requireInteraction = true; o.priority = 2; } // stays on screen until the TC acts
+  chrome.notifications.create(nid, o, () => void chrome.runtime.lastError);
+  return nid;
 }
 chrome.notifications.onClicked.addListener(async (nid) => {
   const [tag, id] = nid.split("|");
+  if (tag === "oirsignin") { chrome.notifications.clear(nid); await showSignin(id); return; } // straight to the tab that asked
   if (tag !== "oir") return;
   chrome.notifications.clear(nid);
   const run = await getRun(id);
@@ -158,10 +207,12 @@ chrome.notifications.onClicked.addListener(async (nid) => {
 function waitForLoad(tabId, ms = TAB_LOAD_MS) {
   return new Promise((resolve) => {
     let done = false;
-    const finish = (ok) => { if (done) return; done = true; chrome.tabs.onUpdated.removeListener(l); clearTimeout(timer); resolve(ok); };
+    const finish = (ok) => { if (done) return; done = true; chrome.tabs.onUpdated.removeListener(l); if (chrome.tabs.onRemoved) chrome.tabs.onRemoved.removeListener(gone); clearTimeout(timer); resolve(ok); };
     const l = (id, info) => { if (id === tabId && info.status === "complete") finish(true); };
+    const gone = (id) => { if (id === tabId) finish(false); }; // closed (e.g. by Stop): no point waiting
     const timer = setTimeout(() => finish(false), ms);
     chrome.tabs.onUpdated.addListener(l);
+    if (chrome.tabs.onRemoved) chrome.tabs.onRemoved.addListener(gone);
     chrome.tabs.get(tabId).then((t) => { if (t.status === "complete") finish(true); }).catch(() => finish(false));
   });
 }
@@ -179,20 +230,31 @@ function addToGroup(id, mid, tabId) {
   groupChains[id] = next;
   return next;
 }
-// In the record's window (the panel is a window of its own, and tabs can't go there). Each tab is closed
+// In the record's window (not the panel's, when the panel falls back to a window of its own, where tabs can't go). Each tab is closed
 // as soon as its read or fix is done (the user prefers that to keeping them, 2026-11-19).
 async function recordWindow(run) {
   const t = run.originTabId != null ? await chrome.tabs.get(run.originTabId).catch(() => null) : null;
   return t ? t.windowId : undefined;
 }
 async function openBg(run, url) {
+  await stopCheck(run.id); // a stopped run opens no new tab
   const windowId = await recordWindow(run);
   const tab = await chrome.tabs.create(windowId != null ? { url, active: false, windowId } : { url, active: false });
+  (runTabs[run.id] = runTabs[run.id] || new Set()).add(tab.id);
+  tabUrls[tab.id] = url;
+  const stopped = async () => { if (stoppedNow.has(run.id)) { await closeTab(tab.id); throw stoppedError(); } };
+  await stopped();
   await addToGroup(run.id, run.awinId, tab.id);
+  await stopped();
   await waitForLoad(tab.id);
+  await stopped();
   return tab;
 }
-const closeTab = async (tabId) => { try { await chrome.tabs.remove(tabId); } catch (e) { /* closed */ } };
+const closeTab = async (tabId) => {
+  for (const id of Object.keys(runTabs)) { runTabs[id].delete(tabId); if (!runTabs[id].size) delete runTabs[id]; }
+  delete tabUrls[tabId];
+  try { await chrome.tabs.remove(tabId); } catch (e) { /* closed */ }
+};
 async function closeGroup(id, keep) {
   const run = await getRun(id);
   if (!run || run.groupId == null) return;
@@ -208,6 +270,23 @@ async function inPage(tabId, func, args = [], world = "ISOLATED") {
 // Chrome's own messages when a page reloads or redirects while our script runs in it
 const PAGE_GONE = /Frame with ID \d+ was removed|frame was removed|No frame with id|back\/forward cache|message channel (is )?closed|page has been closed|context invalidated/i;
 const SIGNIN_URL = /id\.awin\.com|\/login|signin|microsoftonline/i;
+// An Awin tab on a sign-in page: anything off ui.awin.com (Awin's id pages, Microsoft, Okta…) or a sign-in
+// path on it, as the setup's own check sees it. Wider than SIGNIN_URL: a sign-in page it missed was taken
+// for a page that failed to read, and reloaded under the TC while they were signing in.
+const SIGNIN_PATH = /login|signin|sign-in|\/idp\/|authori[sz]e|\/oidc|\/sso|prelogin|callback/i;
+function isSigninUrl(u) {
+  try { const x = new URL(u); return x.hostname !== "ui.awin.com" || SIGNIN_PATH.test(x.pathname); } catch (e) { return false; }
+}
+// Is this tab on a sign-in page now? null: the tab is gone. On ui.awin.com a visible password box counts
+// too. loading: while waiting for a sign-in, a tab still loading counts as on it (a sign-in redirect may
+// be under way); elsewhere it doesn't (Awin's pages often keep loading).
+async function onSigninPage(tabId, loading) {
+  const t = await chrome.tabs.get(tabId).catch(() => null);
+  if (!t) return null;
+  const url = t.pendingUrl || t.url || "";
+  if (isSigninUrl(url) || (loading && t.status === "loading")) return true;
+  return !!(await inPage(tabId, () => Array.from(document.querySelectorAll('input[type="password"]')).some((e) => e.offsetWidth || e.offsetHeight)).catch(() => false));
+}
 const shortUrl = (u) => String(u || "").replace(/^https?:\/\//, "").slice(0, 90);
 function friendly(msg, url) {
   const m = String(msg || "unknown error");
@@ -232,8 +311,10 @@ async function awin(tabId, method, ...args) {
   for (let i = 1; i <= 3; i++) {
     // the tab was already waited for when it opened: a short wait here, so a page that keeps "loading"
     // can't use up the read's time limit before the page script even starts
+    tabCheck(tabId);
     try { await waitForLoad(tabId, 15000); return await awinOnce(tabId, method, args); }
     catch (e) {
+      tabCheck(tabId);
       last = e;
       if (!PAGE_GONE.test(e.message)) break;
       L.warn("page", `${method}: the page reloaded or redirected while being read (${e.message}), try ${i}/3`);
@@ -242,7 +323,7 @@ async function awin(tabId, method, ...args) {
   }
   const t = await chrome.tabs.get(tabId).catch(() => null);
   const err = new Error(friendly(last && last.message, t && t.url));
-  err.raw = last && last.message; err.url = t && t.url; err.signin = !!(t && SIGNIN_URL.test(t.url || ""));
+  err.raw = last && last.message; err.url = t && t.url; err.signin = !!(t && (SIGNIN_URL.test(t.url || "") || isSigninUrl(t.url || "")));
   throw err;
 }
 async function scrapePage(tabId, key, mid) {
@@ -256,10 +337,155 @@ async function awinNav(tabId, method, ...args) {
   catch (e) {
     if (PAGE_GONE.test(e.message) || /removed|navigat|unloaded/i.test(e.message)) return { ok: true, navigating: true };
     const t = await chrome.tabs.get(tabId).catch(() => null);
-    return { ok: false, error: friendly(e.message, t && t.url), raw: e.message, signin: !!(t && SIGNIN_URL.test(t.url || "")) };
+    return { ok: false, error: friendly(e.message, t && t.url), raw: e.message, signin: !!(t && (SIGNIN_URL.test(t.url || "") || isSigninUrl(t.url || ""))) };
   }
 }
 const awinApply = (tabId, change, mid) => awinNav(tabId, "apply", change, mid);
+
+// ---------- sign-in: wait for the TC, then go on from the same page ----------
+// When Awin asks to sign in (the session ran out, inactivity), the review doesn't give up: it marks the
+// run run.signin (the panel shows a "Sign in to Awin" link to that tab) and waits. Every read or fix that
+// meets the sign-in waits for the same sign-in. Once Awin answers signed in, each one opens its own
+// page again in its tab and goes on from there. Nothing is typed in for the TC: the sign-in (SSO,
+// password, MFA) stays theirs. After SIGNIN_WAIT_MS without a sign-in, the run goes on as before:
+// what needed Awin is not done, and the report says so.
+const SIGNIN_WAIT_MS = 5 * 60 * 1000;
+const SIGNIN_POLL_MS = 4000;
+const SIGNIN_TRIES = 3; // sign-ins waited for by one read or fix, at most
+const gates = {};       // run id -> the sign-in being waited for
+// Signed in to Awin? A classic page fetched with the browser's cookies, as the setup's own check does
+async function awinSignedIn(mid) {
+  try {
+    const res = await fetch(`https://ui.awin.com/provider/migrated-advertiser-settings/${mid}`, { credentials: "include", redirect: "follow", cache: "no-store" });
+    const where = new URL(res.url || "https://ui.awin.com/");
+    if (where.hostname !== "ui.awin.com" || SIGNIN_URL.test(where.pathname) || !res.ok) return false;
+    const text = String(await res.text()).slice(0, 200000);
+    return !/<input[^>]+type=["']?password/i.test(text);
+  } catch (e) { return false; }
+}
+function signinGate(id, tabId) {
+  if (stoppedNow.has(id)) return Promise.reject(stoppedError());
+  if (!gates[id]) gates[id] = waitSignin(id, tabId).finally(() => { delete gates[id]; });
+  return gates[id];
+}
+async function waitSignin(id, tabId) {
+  const t = await chrome.tabs.get(tabId).catch(() => null);
+  const run = await mutate(id, (r) => { r.signin = { tabId, url: t && t.url, at: Date.now() }; });
+  await runLog(id, "warn", "sign-in", `Awin asked to sign in (${shortUrl(t && t.url)}): waiting for the TC`);
+  // The TC must not miss it: a notification that stays until clicked (clicking it opens the tab that
+  // asked), a box on the record page and on the page in front, the panel's link (with a short sound),
+  // and the review's tab group opened, so the sign-in tab shows in the tab strip
+  const nid = notify("Optimus IR: sign in to Awin", `MID ${run.awinId}: Awin asked you to sign in. Click here to sign in; the review goes on by itself after that (waits ${SIGNIN_WAIT_MS / 60000} min).`, run, { tag: "oirsignin", sticky: true });
+  const info = { runId: id, mid: run.awinId, minutes: SIGNIN_WAIT_MS / 60000 };
+  const toastTabs = new Set();
+  const toast = async (show) => {
+    if (run.originTabId != null) chrome.tabs.sendMessage(run.originTabId, { action: "oirSigninToast", show, ...info }).catch(() => {});
+    if (!show) { for (const tid of toastTabs) chrome.scripting.executeScript({ target: { tabId: tid }, func: pageToast, args: [false, info] }).catch(() => {}); return; }
+    const windowId = await recordWindow(run);
+    const [front] = await chrome.tabs.query(windowId != null ? { active: true, windowId } : { active: true, lastFocusedWindow: true }).catch(() => []);
+    for (const tid of [front && front.id, tabId]) {
+      if (tid == null || tid === run.originTabId || toastTabs.has(tid)) continue;
+      // only where the extension may run (Salesforce, ui.awin.com): elsewhere it simply fails
+      if (await chrome.scripting.executeScript({ target: { tabId: tid }, func: pageToast, args: [true, info] }).then(() => true, () => false)) toastTabs.add(tid);
+    }
+  };
+  await toast(true);
+  if (t && t.groupId != null && t.groupId >= 0) chrome.tabGroups.update(t.groupId, { collapsed: false }).catch(() => {});
+  const end = Date.now() + SIGNIN_WAIT_MS;
+  // Signed in again: the tab that asked has left the sign-in pages (the TC signed in there) and Awin
+  // says signed in. The TC may sign in in another tab instead: then Awin must say so 3 times in a row
+  // and the tab that asked must not be the one in front (never pulled away while the TC is on it).
+  let saidYes = 0;
+  try {
+    while (Date.now() < end) {
+      await sleep(SIGNIN_POLL_MS);
+      await stopCheck(id);
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      const there = tab ? await onSigninPage(tabId, true) : null;
+      const yes = await awinSignedIn(run.awinId);
+      saidYes = yes ? saidYes + 1 : 0;
+      const done = yes && (!tab || !there || (!tab.active && saidYes >= 3));
+      if (done) {
+        await runLog(id, "info", "sign-in", "signed in again: going back to the pages that asked");
+        return true;
+      }
+      await toast(true); // the TC may have moved to another tab
+    }
+    await runLog(id, "error", "sign-in", `no sign-in after ${SIGNIN_WAIT_MS / 60000} minutes: going on without the pages that need it`);
+    return false;
+  } finally {
+    chrome.notifications.clear(nid, () => void chrome.runtime.lastError);
+    await toast(false);
+    await mutate(id, (r) => { delete r.signin; });
+  }
+}
+// The sign-in box, put into a page by chrome.scripting (runs in the page: no outside names). The
+// same box as content/hook.js shows on the record page.
+function pageToast(show, info) {
+  const old = document.getElementById("oir-signin-toast");
+  if (old) old.remove();
+  if (!show) return;
+  const box = document.createElement("div");
+  box.id = "oir-signin-toast";
+  box.setAttribute("role", "alert");
+  box.style.cssText = "position:fixed;top:72px;right:16px;z-index:2147483647;max-width:340px;background:#fff4e5;color:#5c3200;" +
+    "border-left:4px solid #d97706;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:10px 12px;" +
+    "font:13px/1.45 -apple-system,'Segoe UI',system-ui,sans-serif";
+  const title = document.createElement("b");
+  title.textContent = `🔎 Internal Review · MID ${info.mid}`;
+  const text = document.createElement("div");
+  text.textContent = `Awin asked you to sign in. The review waits ${info.minutes} min and goes on by itself once you're signed in.`;
+  const go = document.createElement("a");
+  go.href = "#"; go.textContent = "Sign in to Awin";
+  go.style.cssText = "color:#014486;font-weight:600;cursor:pointer;margin-right:12px";
+  go.addEventListener("click", (e) => { e.preventDefault(); try { chrome.runtime.sendMessage({ action: "oirShowSignin", runId: info.runId }).catch(() => {}); } catch (err) { /* reloaded */ } });
+  const hide = document.createElement("a");
+  hide.href = "#"; hide.textContent = "Hide";
+  hide.style.cssText = "color:#666;cursor:pointer";
+  hide.addEventListener("click", (e) => { e.preventDefault(); box.remove(); });
+  const row = document.createElement("div");
+  row.style.marginTop = "6px";
+  row.append(go, hide);
+  box.append(title, text, row);
+  document.body.append(box);
+}
+// Awin asked to sign in in this tab: waits for the sign-in, then opens again, in this same tab, the page
+// it was on (after a sign-in Awin lands on its home page, not on the page that asked). A tab the TC is
+// signing in on right now is left alone until they're done. false: no sign-in in time (or the tab is
+// gone), so the caller reports "sign-in needed" as before.
+async function signinThenBack(id, tabId) {
+  if (!(await signinGate(id, tabId))) return false;
+  await stopCheck(id);
+  for (const end = Date.now() + SIGNIN_WAIT_MS; Date.now() < end; await sleep(SIGNIN_POLL_MS)) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) return false;
+    if (!t.active || !(await onSigninPage(tabId, true))) break;
+    await stopCheck(id);
+  }
+  const url = tabUrls[tabId];
+  if (!url || !(await chrome.tabs.update(tabId, { url }).catch(() => null))) return false;
+  await runLog(id, "info", "sign-in", `back to ${shortUrl(url)}`);
+  await waitForLoad(tabId);
+  await stopCheck(id);
+  return true;
+}
+// "Sign in to Awin" in the panel: brings the tab that asked to the front (its group opened), else
+// opens Awin in the record's window
+async function showSignin(id) {
+  const run = await getRun(id);
+  if (!run) return { ok: false, error: "review not found" };
+  const s = run.signin;
+  const tab = s && s.tabId != null ? await chrome.tabs.get(s.tabId).catch(() => null) : null;
+  if (tab) {
+    if (tab.groupId != null && tab.groupId >= 0) await chrome.tabGroups.update(tab.groupId, { collapsed: false }).catch(() => {});
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    return { ok: true };
+  }
+  const windowId = await recordWindow(run);
+  await chrome.tabs.create(windowId != null ? { url: "https://ui.awin.com/", active: true, windowId } : { url: "https://ui.awin.com/", active: true });
+  return { ok: true, opened: true };
+}
 
 // ---------- Test transactions: search by MID (#merchantId), read, delete ----------
 async function testTxSearch(tabId, mid) {
@@ -285,6 +511,7 @@ async function readTestTx(tabId, mid) {
 // After a click that may reload the page: wait for the reload only if one starts (Ajax saves
 // don't reload), instead of a fixed pause
 async function settle(tabId) {
+  tabCheck(tabId);
   const t = await chrome.tabs.get(tabId).catch(() => null);
   const started = (t && t.status === "loading") || await new Promise((res) => {
     let done = false;
@@ -377,10 +604,12 @@ async function readSiteFull(run) {
   let best = null;
   const errors = [];
   for (const url of urls) {
+    await stopCheck(run.id);
     const r = await withTimeout((async () => {
       const tab = await openBg(run, url);
       try {
         for (let i = 1; i <= 3; i++) {
+          tabCheck(tab.id);
           try {
             await waitForLoad(tab.id, 20000);
             await sleep(2000); // late scripts (window.Shopify)
@@ -436,6 +665,7 @@ async function startRun(msg) {
   busy(true);
   startWatchdog();
   pipeline(id).finally(() => { busy(false); freeMid(id); }).catch(async (e) => {
+    if (e && e.oirStopped) { await runLog(id, "info", "run", "ended after Stop"); await closeGroup(id); return; }
     await runLog(id, "error", "run", "stopped by an unexpected error:", e && e.stack ? e.stack : String(e));
     await mutate(id, (r) => { r.state = "failed"; r.error = e.message || String(e); r.finishedAt = Date.now(); });
     await closeGroup(id);
@@ -467,6 +697,7 @@ async function resumeRun(id, choice) {
     if (!keep && c) await deleteStep(id, c, false);
     await finishRun(id);
   })().finally(() => { busy(false); freeMid(id); }).catch(async (e) => {
+    if (e && e.oirStopped) { await runLog(id, "info", "run", "ended after Stop"); await closeGroup(id); return; }
     await runLog(id, "error", "run", "stopped by an unexpected error:", e && e.stack ? e.stack : String(e));
     await mutate(id, (r) => { r.state = "failed"; r.error = e.message || String(e); r.finishedAt = Date.now(); });
     await closeGroup(id);
@@ -496,11 +727,15 @@ const READ_PLAN = {
 const withTimeout = (p, ms) => Promise.race([p, new Promise((res) => setTimeout(() => res({ ok: false, timeout: true, error: `no answer after ${ms / 1000} s` }), ms))]);
 async function readPage(id, p, tabId, mid) {
   const plan = READ_PLAN[p.key] || READ_PLAN.default;
-  let r;
+  let r, signins = 0;
   for (let i = 1; i <= plan.tries; i++) {
+    await stopCheck(id); // no new try, no reload after Stop
     const t0 = Date.now();
     r = await withTimeout(p.key === "testtx" ? readTestTx(tabId, mid) : scrapePage(tabId, p.key, mid), plan.ms);
-    await runLog(id, "debug", p.name, `try ${i}/${plan.tries}: ${r.ok ? "read" : r.error || "failed"} in ${Math.round((Date.now() - t0) / 1000)} s`);
+    if (!r.signin && !plan.done(r) && await onSigninPage(tabId)) r = { ok: false, signin: true }; // not reloaded under the TC
+    await runLog(id, "debug", p.name, `try ${i}/${plan.tries}: ${r.signin ? "sign-in asked" : r.ok ? "read" : r.error || "failed"} in ${Math.round((Date.now() - t0) / 1000)} s`);
+    // sign-in asked: wait for the TC, then read this page again (the try doesn't count)
+    if (r.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tabId)) { i--; continue; }
     if (r.signin || plan.done(r)) return r;
     if (i < plan.tries) { await chrome.tabs.reload(tabId).catch(() => {}); await settle(tabId); }
   }
@@ -626,6 +861,7 @@ async function pipeline(id) {
         await record([e]);
       }
     } catch (e) {
+      if (e && e.oirStopped) return;
       await runLog(id, "error", "fix", `${pageKey}: unexpected error`, e.message);
     }
   }
@@ -671,6 +907,7 @@ async function deleteStep(id, c, signinLost) {
 }
 
 async function finishRun(id, signinTabs = []) {
+  await stopCheck(id); // stopped: Salesforce and Chatter are left alone
   const run0 = await getRun(id);
   await closeGroup(id, signinTabs[0]);
   if (signinTabs.length) {
@@ -742,6 +979,7 @@ async function applyMainBatch(id, changes) {
   const log = (level, ...m) => runLog(id, level, "Main settings", ...m);
   // one short call into the page; a reload in between is waited for, not an error
   const call = async (method, ...args) => {
+    await stopCheck(id);
     try { return (await limit(awinOnce(tab.id, method, args), 10000, `page step "${method}"`)) || {}; }
     catch (e) {
       if (PAGE_GONE.test(e.message)) { await log("warn", `${method}: the page reloaded`); await waitForLoad(tab.id, 30000); await sleep(1000); return { gone: true }; }
@@ -749,7 +987,9 @@ async function applyMainBatch(id, changes) {
     }
   };
   try {
-    if (await awin(tab.id, "signinShown").catch(() => false)) { entries.forEach((e) => { e.signin = true; e.error = "sign-in needed"; }); return entries; }
+    let shown = await awin(tab.id, "signinShown").catch(() => false);
+    if (shown && await signinThenBack(id, tab.id)) shown = await awin(tab.id, "signinShown").catch(() => false);
+    if (shown) { entries.forEach((e) => { e.signin = true; e.error = "sign-in needed"; }); return entries; }
     // native alert()/confirm() would freeze the page in a background tab: record / answer OK
     await inPage(tab.id, () => {
       window.__oirAlerts = [];
@@ -844,14 +1084,18 @@ async function applyOne(id, change) {
   const entry = { id: change.id, page: change.area, field: change.field, from: change.from, to: change.to, at: new Date().toISOString(), verified: false };
   const tab = await openBg(run, url);
   const attempts = change.pageKey === "prejoin" ? PREJOIN_ATTEMPTS : 1;
+  let signins = 0;
   try {
     for (let i = 1; i <= attempts; i++) {
+      await stopCheck(id);
       const r = await awinApply(tab.id, change, run.awinId);
       await runLog(id, r.ok ? "debug" : "warn", "fix", `${change.area} · ${change.field} (try ${i}):`, r);
+      // sign-in asked: wait for the TC, then the same fix again on the same page (the try doesn't count)
+      if (r.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tab.id)) { i--; continue; }
       if (r.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
       if (!r.ok) {
         entry.error = r.error || "failed";
-        if (i < attempts && !r.needsInput) { await chrome.tabs.reload(tab.id); await settle(tab.id); continue; }
+        if (i < attempts && !r.needsInput && !(await onSigninPage(tab.id))) { await chrome.tabs.reload(tab.id); await settle(tab.id); continue; }
         return entry;
       }
       if (r.noop) { // already right: nothing was saved
@@ -891,8 +1135,11 @@ async function deleteTestTransactions(id, change) {
   const entry = { id: change.id, page: change.area, field: change.field, from: change.from, to: "", at: new Date().toISOString(), verified: false, refs: [] };
   const tab = await openBg(run, pageDef("testtx").url());
   try {
+    let signins = 0;
     for (let i = 1; i <= 5; i++) {
+      await stopCheck(id);
       const found = await testTxSearch(tab.id, run.awinId);
+      if (found.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tab.id)) { i--; continue; }
       if (found.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
       if (!found.ok) { entry.error = found.error; break; }
       await runLog(id, "debug", "test transactions", `search ${i}: ${found.rows.length} row(s)`, found.rows.map((r) => r.ref));
@@ -901,6 +1148,8 @@ async function deleteTestTransactions(id, change) {
       await inPage(tab.id, () => { window.confirm = () => true; }, [], "MAIN").catch(() => {});
       const r = await awinNav(tab.id, "ttDelete", run.awinId);
       await runLog(id, r.ok ? "debug" : "warn", "test transactions", `delete ${i}:`, r);
+      // sign-in asked: wait for the TC, then search again (whatever was deleted is no longer listed)
+      if (r.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tab.id)) { i--; continue; }
       if (r.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
       if (!r.ok) { entry.error = r.error; break; }
       const refs = r.refs || found.rows.map((x) => x.ref);
@@ -969,8 +1218,10 @@ async function finishSalesforce(id) {
 
     if (!run.chatter || !run.chatter.ok) {
       await stepStart(id, "chatter", "Salesforce: post to Chatter");
-      let text = C.chatterText(run);
-      if (text.length > 9500) text = text.slice(0, 9400) + "\n…";
+      // the summary, then every check page by page (Chatter's limit is 10,000 characters: the list is cut first)
+      const summary = C.chatterText(run), all = C.checksText(run);
+      let text = summary + (all ? "\n" + all : "");
+      if (text.length > 9500) text = text.slice(0, 9300) + "\n… (the full list is under All checks in the review panel)";
       // last line: @Integrator, who does the Tech sign-off and talks to the client
       const mention = run.sf.integrator ? { name: run.sf.integrator, note: "Internal Review done: please review and complete the Tech sign-off." } : null;
       if (!mention) await runLog(id, "warn", "chatter", "no Integrator / Assigned TC on the record: posted without @mention");
@@ -1029,19 +1280,35 @@ async function prune() {
 }
 
 // ---------- the review panel ----------
-// Moonfill's 🔎 IR button on an Implementation record (caught by content/hook.js) opens the panel in a
-// small window of its own, tied to that record's tab. One panel per record tab: clicking again brings
-// it back to the front.
+// Moonfill's 🔎 IR button on an Implementation record (caught by content/hook.js) opens the panel in
+// Chrome's side panel, docked to the right of the record's window, so the TC can keep clicking in the
+// page while a review runs. It stays open across the window's tabs; clicking 🔎 IR on another record
+// points it at that record. If Chrome won't open the side panel, the panel opens in a small window of
+// its own, as before (one per record tab: clicking again brings it back to the front).
 const PANEL = "autofill/review/panel.html";
-const panels = {}; // record tab id -> panel window id
-async function openPanel(tab, mid) {
-  if (!tab || tab.id == null) return { ok: false, error: "no record tab" };
+const panels = {}; // record tab id -> panel window id (only for the window fallback)
+function openPanel(tab, mid) {
+  if (!tab || tab.id == null) return Promise.resolve({ ok: false, error: "no record tab" });
+  const path = `${PANEL}?tab=${tab.id}${mid ? "&mid=" + encodeURIComponent(mid) : ""}`;
+  // the panel starts reading the record only after this click (or its own Start IR button), never by itself
+  chrome.storage.session.set({ oirPanelClick: { tabId: tab.id, at: Date.now() } }).catch(() => {});
+  // sidePanel.open() only works in answer to the click: it is called before anything is awaited
+  if (chrome.sidePanel && chrome.sidePanel.open && tab.windowId != null) {
+    chrome.sidePanel.setOptions({ path, enabled: true }).catch(() => {});
+    return chrome.sidePanel.open({ windowId: tab.windowId }).then(() => ({ ok: true, docked: true }), (e) => {
+      L.warn("panel", "the side panel did not open, using a window instead:", e && e.message);
+      return openWindow(tab, path);
+    });
+  }
+  return openWindow(tab, path);
+}
+async function openWindow(tab, path) {
   const known = panels[tab.id];
   if (known != null) {
     const w = await chrome.windows.get(known).catch(() => null);
     if (w) { await chrome.windows.update(known, { focused: true }); return { ok: true, focused: true }; }
   }
-  const url = chrome.runtime.getURL(`${PANEL}?tab=${tab.id}${mid ? "&mid=" + encodeURIComponent(mid) : ""}`);
+  const url = chrome.runtime.getURL(path);
   const near = await chrome.windows.get(tab.windowId).catch(() => null);
   const width = 440, height = 760;
   const place = near && near.left != null ? { left: Math.max(0, near.left + near.width - width - 24), top: Math.max(0, near.top + 72) } : {};
@@ -1058,6 +1325,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     oirStart: () => startRun(msg),
     oirRetrySf: async () => { await finishSalesforce(msg.runId); return { ok: true }; },
     oirResume: () => resumeRun(msg.runId, msg.choice),
+    oirStop: () => stopRun(msg.runId),
+    oirShowSignin: () => showSignin(msg.runId),
     oirDescribe: () => describePages(msg.runId),
     oirChatterText: async () => { const r = await getRun(msg.runId); return r ? { ok: true, text: r.chatterText || C.chatterText(r) } : { ok: false }; }
   };

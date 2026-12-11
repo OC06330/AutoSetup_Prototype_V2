@@ -4,7 +4,7 @@
   "version": "3.0.24",
   "version_name": "3.0.24 AutoSetup prototype",
   "description": "Run Moonpull scans from Salesforce in one click, fill in and save the Technical Checklist, set up a new programme in the Awin UI and run its Internal Review.",
-  "permissions": ["tabs", "storage", "activeTab", "scripting", "webRequest", "alarms", "notifications", "tabGroups"],
+  "permissions": ["tabs", "storage", "activeTab", "scripting", "webRequest", "alarms", "notifications", "tabGroups", "sidePanel"],
   "host_permissions": [
     "https://forms.office.com/*",
     "https://forms.cloud.microsoft/*",

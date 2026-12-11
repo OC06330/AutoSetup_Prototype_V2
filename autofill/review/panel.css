@@ -52,7 +52,11 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; color:
 @keyframes s { to { transform: rotate(360deg); } }
 .empty { padding: 0 14px 10px; color: #555; }
 pre { white-space: pre-wrap; font-size: 11px; background: #f6f6f6; padding: 6px; border-radius: 6px; margin: 6px 0 0; }
-/* AutoSetup prototype: the panel sits in its own small window, in the Checklist Autofill's blue */
+/* AutoSetup prototype: the panel sits in Chrome's side panel (or its own small window), in the Checklist Autofill's blue */
 header { position: sticky; top: 0; z-index: 1; }
 button.tabs-only { background: none; border-color: transparent; color: #0176d3; font-weight: 400; text-decoration: underline; padding-left: 0; }
 button.by-hand { display: block; margin: 6px 0; }
+.run.stopped { border-left-color: #666; }
+.run.stopped .status { color: #666; }
+button.stop { border-color: #bc2f32; color: #bc2f32; }
+.signin a { color: #014486; font-weight: 600; cursor: pointer; }

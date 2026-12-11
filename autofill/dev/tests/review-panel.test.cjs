@@ -14,7 +14,7 @@ function popup(runs) {
   const html = fs.readFileSync(path.join(root, "panel.html"), "utf8").replace(/<script[^>]*><\/script>/g, "");
   const dom = new JSDOM(html, { runScripts: "outside-only", url: "chrome-extension://x/popup.html" });
   const w = dom.window;
-  const local = Object.assign({}, runs), session = {}, sent = [], msgs = [];
+  const local = Object.assign({}, runs), session = { oirPanelClick: { at: Date.now() } }, sent = [], msgs = [];
   w.chrome = {
     runtime: { getManifest: () => ({ version: "test" }), sendMessage: async (m) => { sent.push(m.action); msgs.push(m); return { ok: true, runId: "r2" }; }, openOptionsPage: () => {} },
     tabs: {
@@ -47,6 +47,9 @@ const running = { [`oirRun_r1`]: { id: "r1", recordId: REC, awinId: "131530", st
   await sleep(300);
   const startText = p.w.document.getElementById("start").textContent;
   ok(!p.sent.includes("oirChecklist") && /is running for this record/.test(startText), "running review: popup does not search Chatter again");
+  const again = Array.from(p.w.document.querySelectorAll("#start button")).find((b) => /Start a new review/.test(b.textContent));
+  ok(again && again.disabled && /Stop the review in progress/.test(startText), "running review: Start a new review is grey until it is stopped");
+  again.disabled = false; // as once the review has stopped
   // ... until "Start a new review"
   Array.from(p.w.document.querySelectorAll("#start button")).find((b) => /Start a new review/.test(b.textContent)).click();
   await sleep(300);
@@ -96,5 +99,26 @@ const running = { [`oirRun_r1`]: { id: "r1", recordId: REC, awinId: "131530", st
     await sleep(20);
     const made = p.msgs.find((x) => x.action === "tabs.create");
     ok(made && made.url === want && !/test-transactions/.test(made.url), `held: it opens ${want}`);
+  }
+
+  // 5. Stop review: on a review that reads or fixes, two clicks (the first only asks to click again)
+  p = popup(running);
+  await sleep(300);
+  const stopBtn = () => Array.from(p.w.document.querySelectorAll(".run.applying button")).find((b) => /stop/i.test(b.textContent));
+  ok(stopBtn() && stopBtn().textContent === "Stop review", "running review: its card has Stop review");
+  stopBtn().click();
+  await sleep(100);
+  ok(!p.msgs.some((x) => x.action === "oirStop") && stopBtn().textContent === "Click again to stop", "stop: the first click only asks to click again");
+  stopBtn().click();
+  await sleep(50);
+  const stop = p.msgs.filter((x) => x.action === "oirStop");
+  ok(stop.length === 1 && stop[0].runId === "r1", "stop: the second click sends oirStop for that review");
+  for (const st of ["salesforce", "held", "done", "stopped"]) {
+    p = popup({ oirRun_r5: { id: "r5", recordId: REC, awinId: "131530", state: st, startedAt: Date.now(), finishedAt: Date.now(), steps: [], inputs: {}, log: [],
+      hold: { refs: "T1", look: ["x"], at: Date.now() }, error: st === "stopped" ? "stopped by you" : undefined } });
+    await sleep(300);
+    const card = p.w.document.querySelector(".run");
+    ok(card && !Array.from(card.querySelectorAll("button")).some((b) => /Stop review/.test(b.textContent)), `${st}: no Stop review`);
+    if (st === "stopped") ok(/Stopped: stopped by you/.test(card.textContent) && /was stopped/.test(p.w.document.getElementById("start").textContent), "stopped: the card and the panel say so");
   }
 })();

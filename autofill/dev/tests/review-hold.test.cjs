@@ -26,3 +26,12 @@ test("hold: the report says whether the test transactions were deleted or kept",
   assert.match(kept, /Test transactions kept for a manual check \[T1, T2\] \| CHECK/);
   assert.doesNotMatch(kept, /NOT DONE/);
 });
+
+test("Chatter: every check, page by page, under the summary", () => {
+  const t = C.checksText(run({ result: { checks: [
+    { area: "Main settings", pageKey: "main", check: "Website", ui: "https://shop.example", expected: "— (record)", result: "pass", note: "blank on the record" },
+    { area: "Main settings", pageKey: "main", check: "Awin Click ID (awc)", ui: "—", expected: "On", result: "skipped", note: "could not read the switch" },
+    { area: "Mobile tracking", pageKey: "mobile", check: "Strategy implemented", ui: "On", expected: "On", result: "pass", note: "" }] } }));
+  assert.match(t, /Everything checked:\n\nMain settings\n✅ Website: https:\/\/shop\.example \(expected — \(record\)\) · blank on the record\n➖ Awin Click ID \(awc\): — \(expected On\) · could not read the switch\n\nMobile tracking\n✅ Strategy implemented: On \(expected On\)/);
+  assert.equal(C.checksText(run({ result: { checks: [] } })), "");
+});

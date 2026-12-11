@@ -36,5 +36,41 @@
     return true;
   }
 
-  globalThis.OIRHook = { readMid, open };
+  // Awin asked to sign in during a review: a box at the top right of the record page, so the TC sees it
+  // even with the panel closed. "Sign in to Awin" brings up the tab that asked. Gone once signed in.
+  function signinToast(msg) {
+    const old = document.getElementById('oir-signin-toast');
+    if (old) old.remove();
+    if (!msg.show) return;
+    const box = document.createElement('div');
+    box.id = 'oir-signin-toast';
+    box.setAttribute('role', 'alert');
+    box.style.cssText = 'position:fixed;top:72px;right:16px;z-index:2147483647;max-width:340px;background:#fff4e5;color:#5c3200;' +
+      'border-left:4px solid #d97706;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:10px 12px;' +
+      'font:13px/1.45 -apple-system,"Segoe UI",system-ui,sans-serif';
+    const title = document.createElement('b');
+    title.textContent = `🔎 Internal Review · MID ${msg.mid}`;
+    const text = document.createElement('div');
+    text.textContent = `Awin asked you to sign in. The review waits ${msg.minutes} min and goes on by itself once you're signed in.`;
+    const go = document.createElement('a');
+    go.href = '#';
+    go.textContent = 'Sign in to Awin';
+    go.style.cssText = 'color:#014486;font-weight:600;cursor:pointer;margin-right:12px';
+    go.addEventListener('click', (e) => { e.preventDefault(); try { chrome.runtime.sendMessage({ action: 'oirShowSignin', runId: msg.runId }).catch(() => {}); } catch (err) { /* reloaded */ } });
+    const close = document.createElement('a');
+    close.href = '#';
+    close.textContent = 'Hide';
+    close.style.cssText = 'color:#666;cursor:pointer';
+    close.addEventListener('click', (e) => { e.preventDefault(); box.remove(); });
+    const row = document.createElement('div');
+    row.style.marginTop = '6px';
+    row.append(go, close);
+    box.append(title, text, row);
+    document.body.append(box);
+  }
+  try {
+    chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.action === 'oirSigninToast') signinToast(msg); });
+  } catch (e) { /* extension reloaded */ }
+
+  globalThis.OIRHook = { readMid, open, signinToast };
 })();

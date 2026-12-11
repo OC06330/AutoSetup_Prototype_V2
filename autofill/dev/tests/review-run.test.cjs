@@ -28,6 +28,7 @@ const keyOf = (url) =>
   /mobile-tracking/.test(url) ? "mobile" : /pre-join/.test(url) ? "prejoin" :
   /migrated-advertiser/.test(url) ? "migrated" : /test-transactions/.test(url) ? "testtx" : /lightning/.test(url) ? "sf" : "site";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let signedOut = false; // Awin's session ran out: Fee manager shows the sign-in until the TC signs in
 function fields(k) {
   switch (k) {
     case "commission": return { groups: [{ name: "DEFAULT", type: "Percentage", value: 8 }] };
@@ -42,6 +43,7 @@ async function page(url, method, a) {
   const k = keyOf(url);
   if (method === "pageReady" || method === "pageErrors") return method === "pageErrors" ? [] : undefined;
   if (method === "signinShown") return false;
+  if (method === "scrape" && signedOut && k === "fees") { ev("SIGNIN asked on fees"); return { ok: false, signin: true, url }; }
   if (method === "scrape") { await sleep(DELAY[k]); ev(`read ${k}`); return { ok: true, idConfirmed: true, url, errors: [], fields: fields(k) }; }
   if (method === "ttSearch") return { ok: true, submitted: true };
   if (method === "saveStatus") return { state: "confirmed", how: "sim" };
@@ -77,33 +79,38 @@ const store = {};
 const created = [], groupTitles = [];
 const tabs = new Map();
 let nextTab = 1;
-const listeners = { msg: [], updated: [], alarm: [] };
+const listeners = { msg: [], updated: [], alarm: [], removed: [] };
+const sidePanelCalls = [];
+const sessionStore = {}; // chrome.storage.session: the 🔎 IR click that lets the panel read the record
+let sidePanelFails = false, windowsCreated = 0;
 const chrome = {
   runtime: {
     getManifest: () => JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8")),
     onMessage: { addListener: (f) => listeners.msg.push(f) },
     onStartup: { addListener: () => {} },
     getPlatformInfo: (cb) => cb && cb({}),
+    getURL: (p) => "chrome-extension://x/" + p,
     lastError: null
   },
   storage: { local: {
     get: async (k) => (k === null ? JSON.parse(JSON.stringify(store)) : typeof k === "string" ? (k in store ? { [k]: JSON.parse(JSON.stringify(store[k])) } : {}) : {}),
     set: async (o) => { Object.assign(store, JSON.parse(JSON.stringify(o))); },
     remove: async (k) => { [].concat(k).forEach((x) => delete store[x]); }
-  } },
+  }, session: { set: async (o) => { Object.assign(sessionStore, o); } } },
   tabs: {
     create: async ({ url, windowId }) => { created.push({ url, windowId }); const tab = { id: nextTab++, url, status: "complete", windowId: windowId || 9 }; tabs.set(tab.id, tab); return tab; },
     get: async (id) => { if (!tabs.has(id)) throw new Error("No tab with id: " + id); return tabs.get(id); },
-    remove: async (id) => { tabs.delete(id); },
+    remove: async (id) => { tabs.delete(id); listeners.removed.slice().forEach((f) => f(id)); },
     update: async (id) => tabs.get(id),
     reload: async (id) => { setTimeout(() => listeners.updated.slice().forEach((f) => f(id, { status: "loading" })), 20); },
     query: async () => [],
     group: async () => 1,
     sendMessage: async (id, msg) => { await sleep(50); ev("SF " + msg.action); return msg.action === "oirSfUpdate" ? { ok: true, set: msg.updates.map((u) => u.field), same: [], notfound: [], problem: [] } : { ok: true, mentioned: true }; },
-    onUpdated: { addListener: (f) => listeners.updated.push(f), removeListener: (f) => { const i = listeners.updated.indexOf(f); if (i >= 0) listeners.updated.splice(i, 1); } }
+    onUpdated: { addListener: (f) => listeners.updated.push(f), removeListener: (f) => { const i = listeners.updated.indexOf(f); if (i >= 0) listeners.updated.splice(i, 1); } },
+    onRemoved: { addListener: (f) => listeners.removed.push(f), removeListener: (f) => { const i = listeners.removed.indexOf(f); if (i >= 0) listeners.removed.splice(i, 1); } }
   },
   tabGroups: { update: async (g, o) => { groupTitles.push(o); } },
-  windows: { update: async () => {}, get: async () => null, create: async () => ({ id: 5 }), onFocusChanged: { addListener: () => {} }, onRemoved: { addListener: () => {} }, WINDOW_ID_NONE: -1 },
+  windows: { update: async () => {}, get: async () => null, create: async () => { windowsCreated++; return { id: 5 }; }, onFocusChanged: { addListener: () => {} }, onRemoved: { addListener: () => {} }, WINDOW_ID_NONE: -1 },
   scripting: {
     executeScript: async ({ target, files, func, args }) => {
       const tab = tabs.get(target.tabId);
@@ -117,11 +124,17 @@ const chrome = {
   permissions: { contains: async () => true },
   notifications: { create: (id, o) => ev("NOTIFY " + o.title), clear: () => {}, onClicked: { addListener: () => {} } },
   alarms: { create: () => {}, clear: () => {}, onAlarm: { addListener: (f) => listeners.alarm.push(f) } },
+  // the side panel: open() fails when sidePanelFails is set (Chrome didn't see the click)
+  sidePanel: {
+    setOptions: async (o) => { sidePanelCalls.push(["setOptions", o]); },
+    open: (o) => { sidePanelCalls.push(["open", o]); return sidePanelFails ? Promise.reject(new Error("may only be called in response to a user gesture")) : Promise.resolve(); }
+  },
   action: {}
 };
 const ctx = {
   chrome, console: { ...console, debug: () => {}, info: () => {}, log: () => {} }, setTimeout, clearTimeout, setInterval, clearInterval,
-  crypto: require("crypto").webcrypto, URL, fetch: async (u) => { if (SLOW) await new Promise(() => {}); await sleep(100); ev("fetch " + u); return { ok: true, json: async () => ({ myshopify_domain: "breggz-dc0shy6m.myshopify.com" }) }; },
+  crypto: require("crypto").webcrypto, URL, fetch: async (u) => {
+    if (/migrated-advertiser-settings/.test(u)) return { url: u, ok: true, status: 200, text: async () => (signedOut ? '<form><input type="password"></form>' : "<html>settings</html>") }; if (SLOW) await new Promise(() => {}); await sleep(100); ev("fetch " + u); return { ok: true, json: async () => ({ myshopify_domain: "breggz-dc0shy6m.myshopify.com" }) }; },
   Promise, Date, JSON, Math, Object, Array, String, Number, RegExp, Error, Set, Map
 };
 ctx.self = ctx; ctx.globalThis = ctx;
@@ -129,7 +142,7 @@ ctx.importScripts = (...files) => files.forEach((f) => vm.runInContext(fs.readFi
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(root, "autofill/review/background.js"), "utf8"), ctx, { filename: "autofill/review/background.js" });
 
-const send = (msg) => new Promise((res) => { for (const f of listeners.msg) if (f(msg, {}, res) === true) return; });
+const send = (msg, sender = {}) => new Promise((res) => { for (const f of listeners.msg) if (f(msg, sender, res) === true) return; });
 const RECORD = "https://awin.lightning.force.com/lightning/r/TSE__c/a0CTr0000E880fGMQQ/view";
 const baseInputs = { commissionType: "Percentage", commissionValue: "8",
   autoApprove: false, validationDays: 45, trackingFeeType: "Percentage", trackingFeeValue: "30", offerOverride: "Accelerate" };
@@ -168,7 +181,7 @@ const ENDED = ["done", "failed", "waiting_sf", "blocked"];
     ["group named \"IR 131530\", collapsed", groupTitles.some((o) => o.title === "IR 131530" && o.collapsed === true), JSON.stringify(groupTitles)],
     ["every Awin tab closed after the run", ![...tabs.values()].some((t) => /ui\.awin\.com/.test(t.url || "")), JSON.stringify([...tabs.values()].filter((t) => /ui\.awin\.com/.test(t.url || "")).map((t) => t.url))]
   ];
-  if (!/^Internal Review \| MID 131530 \| Optimus IR v0\.2\.23 \(/.test(run.chatterText || "")) checks.push(["Chatter report names the IR version and the build", false, ""]);
+  if (!/^Internal Review \| MID 131530 \| Optimus IR v0\.2\.24 \(/.test(run.chatterText || "")) checks.push(["Chatter report names the IR version and the build", false, ""]);
   console.log(run.chatterText);
 
   // something needs a look (the Fee manager's tracking fee differs, which the review never changes):
@@ -195,6 +208,80 @@ const ENDED = ["done", "failed", "waiting_sf", "blocked"];
       [`${choice}: report lists what needed a look`, /To check: Tracking fee/.test(end.chatterText), ""]);
     const second = await send({ action: "oirResume", runId: k.slice(7), choice });
     checks.push([`${choice}: a second click does nothing`, second.ok === false, JSON.stringify(second)]);
+  }
+
+  // Stop: the TC stops a review while it reads. No fix, deletion or Salesforce step starts after that,
+  // the run stays "stopped", its Awin tabs close and the MID is free for a new review.
+  {
+    const fixes = () => events.filter(([, e]) => /^FIX /.test(e)).length;
+    const deletes = count("DELETE test transactions"), posts = count("SF oirPostChatter"), sfUpdates = count("SF oirSfUpdate");
+    const k = await start(baseInputs);
+    await sleep(120); // reads under way, no fix yet (the first page takes 150 ms)
+    const fixesBefore = fixes();
+    const r = await send({ action: "oirStop", runId: k.slice(7) });
+    const right = store[k];
+    const awinOpen = () => [...tabs.values()].filter((t) => /ui\.awin\.com/.test(t.url || "")).length;
+    const openRightAway = awinOpen(), createdAtStop = created.length;
+    await sleep(2500); // the run ends
+    const end = store[k];
+    checks.push(
+      ["stop: accepted while reading", r.ok === true && right.state === "stopped", JSON.stringify(r) + " " + right.state],
+      ["stop: stays stopped", end.state === "stopped" && /stopped by you/.test(end.error || ""), end.state + " " + end.error],
+      ["stop: no fix starts after Stop", fixes() === fixesBefore, `${fixes() - fixesBefore} fix(es) after Stop`],
+      ["stop: the review's Awin tabs close at once", openRightAway === 0, `${openRightAway} still open`],
+      ["stop: no tab opens after Stop", created.length === createdAtStop, `${created.length - createdAtStop} opened after Stop`],
+      ["stop: test transactions kept, Salesforce and Chatter untouched",
+        count("DELETE test transactions") === deletes && count("SF oirPostChatter") === posts && count("SF oirSfUpdate") === sfUpdates && state.testtx.rows.length === 2, ""],
+      ["stop: no step shown as failed because of Stop", !(end.steps || []).some((st) => st.status === "fail" && /stopped by you/.test(st.detail || "")), JSON.stringify(end.steps)],
+      ["stop: no step left running", !(end.steps || []).some((st) => st.status === "running"), ""],
+      ["stop: every Awin tab closed", ![...tabs.values()].some((t) => /ui\.awin\.com/.test(t.url || "")), JSON.stringify([...tabs.values()].map((t) => t.url))]);
+    const again = await send({ action: "oirStop", runId: k.slice(7) });
+    checks.push(["stop: a second Stop does nothing", again.ok === false, JSON.stringify(again)]);
+    const done = Object.values(store).find((x) => x && x.state === "done" || x && x.state === "waiting_sf");
+    const late = done ? await send({ action: "oirStop", runId: done.id }) : { ok: false };
+    checks.push(["stop: a finished review can't be stopped", late.ok === false, JSON.stringify(late)]);
+    const next = await start(baseInputs);
+    checks.push(["stop: the MID is free for a new review", !!next, ""]);
+    await send({ action: "oirStop", runId: next.slice(7) });
+    await sleep(2500);
+  }
+
+  // Awin asks to sign in during the review: it waits (run.signin, for the panel's link), and once the
+  // TC is signed in it reads that page again and goes on to the end
+  {
+    signedOut = true;
+    const k = await start(baseInputs);
+    let waiting = null;
+    for (let i = 0; i < 100 && !waiting; i++) { await sleep(100); if (store[k] && store[k].signin) waiting = store[k]; }
+    const show = waiting ? await send({ action: "oirShowSignin", runId: k.slice(7) }) : null;
+    await sleep(1000);
+    const stillWaiting = !!(store[k] && store[k].signin) && !["done", "waiting_sf"].includes(store[k].state);
+    signedOut = false; // the TC signs in
+    const end = await until(k, ENDED);
+    checks.push(
+      ["sign-in: the review waits, with the tab that asked", !!waiting && waiting.signin.tabId != null, JSON.stringify(waiting && waiting.signin)],
+      ["sign-in: the panel's link brings that tab up", !!show && show.ok === true, JSON.stringify(show)],
+      ["sign-in: nothing finishes while waiting", stillWaiting, store[k] && store[k].state],
+      ["sign-in: goes on after the sign-in and ends", ["done", "waiting_sf"].includes(end.state) && !end.signin, end.state + " " + end.error],
+      ["sign-in: Fee manager read again after the sign-in", end.ui.fees && end.ui.fees.ok === true, JSON.stringify(end.ui.fees)]);
+  }
+
+  // the panel opens docked in Chrome's side panel of the record's window, straight from the click;
+  // if Chrome refuses, in a small window as before
+  {
+    const tab = { id: 99, windowId: 1 };
+    const r = await send({ action: "oirOpenPanel", mid: "131530" }, { tab });
+    const opts = sidePanelCalls.find(([n]) => n === "setOptions");
+    const open = sidePanelCalls.find(([n]) => n === "open");
+    checks.push(
+      ["panel: docked in the side panel", r.ok && r.docked === true && windowsCreated === 0, JSON.stringify(r)],
+      ["panel: the side panel shows this record's panel", opts && opts[1].path === "autofill/review/panel.html?tab=99&mid=131530" && opts[1].enabled === true, JSON.stringify(opts)],
+      ["panel: opened in the record's window", open && open[1].windowId === 1, JSON.stringify(open)],
+      ["panel: the click is noted, so the panel reads the record", sessionStore.oirPanelClick && sessionStore.oirPanelClick.tabId === 99, JSON.stringify(sessionStore)]);
+    sidePanelFails = true;
+    const f = await send({ action: "oirOpenPanel", mid: "131530" }, { tab });
+    checks.push(["panel: a window when the side panel won't open", f.ok && f.opened === true && windowsCreated === 1, JSON.stringify(f)]);
+    sidePanelFails = false;
   }
 
   // one tool per programme: no review while the 🚀 setup works on the same MID (its list, shared in the worker)
