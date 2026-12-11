@@ -81,6 +81,7 @@ const tabs = new Map();
 let nextTab = 1;
 const listeners = { msg: [], updated: [], alarm: [], removed: [] };
 const sidePanelCalls = [];
+const sessionStore = {}; // chrome.storage.session: the 🔎 IR click that lets the panel read the record
 let sidePanelFails = false, windowsCreated = 0;
 const chrome = {
   runtime: {
@@ -95,7 +96,7 @@ const chrome = {
     get: async (k) => (k === null ? JSON.parse(JSON.stringify(store)) : typeof k === "string" ? (k in store ? { [k]: JSON.parse(JSON.stringify(store[k])) } : {}) : {}),
     set: async (o) => { Object.assign(store, JSON.parse(JSON.stringify(o))); },
     remove: async (k) => { [].concat(k).forEach((x) => delete store[x]); }
-  } },
+  }, session: { set: async (o) => { Object.assign(sessionStore, o); } } },
   tabs: {
     create: async ({ url, windowId }) => { created.push({ url, windowId }); const tab = { id: nextTab++, url, status: "complete", windowId: windowId || 9 }; tabs.set(tab.id, tab); return tab; },
     get: async (id) => { if (!tabs.has(id)) throw new Error("No tab with id: " + id); return tabs.get(id); },
@@ -275,7 +276,8 @@ const ENDED = ["done", "failed", "waiting_sf", "blocked"];
     checks.push(
       ["panel: docked in the side panel", r.ok && r.docked === true && windowsCreated === 0, JSON.stringify(r)],
       ["panel: the side panel shows this record's panel", opts && opts[1].path === "autofill/review/panel.html?tab=99&mid=131530" && opts[1].enabled === true, JSON.stringify(opts)],
-      ["panel: opened in the record's window", open && open[1].windowId === 1, JSON.stringify(open)]);
+      ["panel: opened in the record's window", open && open[1].windowId === 1, JSON.stringify(open)],
+      ["panel: the click is noted, so the panel reads the record", sessionStore.oirPanelClick && sessionStore.oirPanelClick.tabId === 99, JSON.stringify(sessionStore)]);
     sidePanelFails = true;
     const f = await send({ action: "oirOpenPanel", mid: "131530" }, { tab });
     checks.push(["panel: a window when the side panel won't open", f.ok && f.opened === true && windowsCreated === 1, JSON.stringify(f)]);

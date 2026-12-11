@@ -309,19 +309,14 @@ test("settings: the shared date format is saved at once, for the checklist and t
   w.close();
 });
 
-test("settings: the review's region paths and history, in its own block", async () => {
+test("settings: the review's block keeps the history only (the Region → page path table is gone)", async () => {
   const { w, d, store } = await settingsPage({ oirRegionLoc: { UK: "gb" }, oirRun_a: { state: "done" }, oirRun_b: { state: "running" }, other: 1 });
-  assert.match(d.getElementById("oir-locs").textContent, /UK.*gb/);
-  d.getElementById("oir-region").value = "Germany"; d.getElementById("oir-loc").value = "de";
-  d.getElementById("oir-add").click();
-  await sleep(50);
-  assert.deepEqual(store.local.oirRegionLoc, { UK: "gb", Germany: "de" });
-  d.querySelector("#oir-locs button").click();
-  await sleep(50);
-  assert.deepEqual(store.local.oirRegionLoc, { Germany: "de" });
+  assert.ok(!d.getElementById("oir-locs") && !d.getElementById("oir-add"), "no Region → page path table");
+  assert.doesNotMatch(d.getElementById("review").textContent, /Region → page path/);
   d.getElementById("oir-clear").click();
   await sleep(50);
   assert.ok(!("oirRun_a" in store.local) && "oirRun_b" in store.local && store.local.other === 1, "finished reviews removed, a running one and other data kept");
+  assert.deepEqual(store.local.oirRegionLoc, { UK: "gb" }, "the learned region paths are kept");
   assert.match(d.getElementById("oir-cleared").textContent, /1 review\(s\) removed/);
   w.close();
 });
