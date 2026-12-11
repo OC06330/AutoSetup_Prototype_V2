@@ -67,7 +67,7 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   const active = Object.keys(all).filter((k) => k.startsWith(RUN_PREFIX) && ["running", "applying", "salesforce"].includes(all[k].state)).map((k) => all[k]);
   if (!active.length) { chrome.alarms.clear("oirWatchdog"); return; }
   for (const r of active) {
-    if (Date.now() - (r.updatedAt || r.startedAt) < STALL_MS) continue;
+    if (r.signin || Date.now() - (r.updatedAt || r.startedAt) < STALL_MS) continue; // waiting for the TC to sign in is not a stall
     const msg = `stopped by the watchdog: no progress for ${STALL_MS / 60000} minutes during "${r.step || "?"}". Copy the debug log and start the review again`;
     await mutate(r.id, (x) => {
       x.state = "failed"; x.error = msg; x.finishedAt = Date.now(); x.stalled = true;
@@ -109,6 +109,7 @@ const STOPPABLE = ["running", "applying"];
 function stoppedError() { const e = new Error(STOPPED); e.oirStopped = true; return e; }
 const stoppedNow = new Set(); // run ids stopped while this worker runs: checked without waiting for storage
 const runTabs = {};           // run id -> its open Awin tabs (closed all at once by Stop)
+const tabUrls = {};           // tab id -> the page it was opened on (to go back there after a sign-in)
 async function stopCheck(id) {
   if (stoppedNow.has(id)) throw stoppedError();
   const r = await getRun(id);
@@ -122,7 +123,7 @@ async function stopRun(id) {
   await mutate(id, (r) => {
     was = r.state;
     if (!STOPPABLE.includes(r.state)) return;
-    r.stopped = true; r.state = "stopped"; r.step = "Stopped"; r.finishedAt = Date.now();
+    r.stopped = true; r.state = "stopped"; r.step = "Stopped"; r.finishedAt = Date.now(); delete r.signin;
     r.error = `${STOPPED}. No new read or fix was started; fixes already made stay made. Salesforce and Chatter were not updated`;
     (r.steps || []).forEach((st) => { if (st.status === "running") { st.status = "skip"; st.detail = STOPPED; } });
   });
@@ -235,6 +236,7 @@ async function openBg(run, url) {
   const windowId = await recordWindow(run);
   const tab = await chrome.tabs.create(windowId != null ? { url, active: false, windowId } : { url, active: false });
   (runTabs[run.id] = runTabs[run.id] || new Set()).add(tab.id);
+  tabUrls[tab.id] = url;
   const stopped = async () => { if (stoppedNow.has(run.id)) { await closeTab(tab.id); throw stoppedError(); } };
   await stopped();
   await addToGroup(run.id, run.awinId, tab.id);
@@ -245,6 +247,7 @@ async function openBg(run, url) {
 }
 const closeTab = async (tabId) => {
   for (const id of Object.keys(runTabs)) { runTabs[id].delete(tabId); if (!runTabs[id].size) delete runTabs[id]; }
+  delete tabUrls[tabId];
   try { await chrome.tabs.remove(tabId); } catch (e) { /* closed */ }
 };
 async function closeGroup(id, keep) {
@@ -316,6 +319,82 @@ async function awinNav(tabId, method, ...args) {
   }
 }
 const awinApply = (tabId, change, mid) => awinNav(tabId, "apply", change, mid);
+
+// ---------- sign-in: wait for the TC, then go on from the same page ----------
+// When Awin asks to sign in (the session ran out, inactivity), the review doesn't give up: it marks the
+// run run.signin (the panel shows a "Sign in to Awin" link to that tab) and waits. Every read or fix that
+// meets the sign-in waits for the same sign-in. Once Awin answers signed in, each one opens its own
+// page again in its tab and goes on from there. Nothing is typed in for the TC: the sign-in (SSO,
+// password, MFA) stays theirs. After SIGNIN_WAIT_MS without a sign-in, the run goes on as before:
+// what needed Awin is not done, and the report says so.
+const SIGNIN_WAIT_MS = 30 * 60 * 1000;
+const SIGNIN_POLL_MS = 4000;
+const SIGNIN_TRIES = 2; // sign-ins waited for by one read or fix, at most
+const gates = {};       // run id -> the sign-in being waited for
+// Signed in to Awin? A classic page fetched with the browser's cookies, as the setup's own check does
+async function awinSignedIn(mid) {
+  try {
+    const res = await fetch(`https://ui.awin.com/provider/migrated-advertiser-settings/${mid}`, { credentials: "include", redirect: "follow", cache: "no-store" });
+    const where = new URL(res.url || "https://ui.awin.com/");
+    if (where.hostname !== "ui.awin.com" || SIGNIN_URL.test(where.pathname) || !res.ok) return false;
+    const text = String(await res.text()).slice(0, 200000);
+    return !/<input[^>]+type=["']?password/i.test(text);
+  } catch (e) { return false; }
+}
+function signinGate(id, tabId) {
+  if (stoppedNow.has(id)) return Promise.reject(stoppedError());
+  if (!gates[id]) gates[id] = waitSignin(id, tabId).finally(() => { delete gates[id]; });
+  return gates[id];
+}
+async function waitSignin(id, tabId) {
+  const t = await chrome.tabs.get(tabId).catch(() => null);
+  const run = await mutate(id, (r) => { r.signin = { tabId, url: t && t.url, at: Date.now() }; });
+  await runLog(id, "warn", "sign-in", `Awin asked to sign in (${shortUrl(t && t.url)}): waiting for the TC`);
+  notify("Optimus IR: sign in to Awin", `MID ${run.awinId}: Awin asked to sign in. Click "Sign in to Awin" in the review panel; the review goes on by itself after that.`, run);
+  const end = Date.now() + SIGNIN_WAIT_MS;
+  try {
+    while (Date.now() < end) {
+      await sleep(SIGNIN_POLL_MS);
+      await stopCheck(id);
+      if (await awinSignedIn(run.awinId)) {
+        await runLog(id, "info", "sign-in", "signed in again: going on from the pages that asked");
+        return true;
+      }
+    }
+    await runLog(id, "error", "sign-in", `no sign-in after ${SIGNIN_WAIT_MS / 60000} minutes: going on without the pages that need it`);
+    return false;
+  } finally {
+    await mutate(id, (r) => { delete r.signin; });
+  }
+}
+// Awin asked to sign in in this tab: waits for the sign-in, then opens the tab's page again.
+// false: no sign-in in time (or the tab is gone), so the caller reports "sign-in needed" as before.
+async function signinThenBack(id, tabId) {
+  if (!(await signinGate(id, tabId))) return false;
+  await stopCheck(id);
+  const url = tabUrls[tabId];
+  if (!url || !(await chrome.tabs.update(tabId, { url }).catch(() => null))) return false;
+  await waitForLoad(tabId);
+  await stopCheck(id);
+  return true;
+}
+// "Sign in to Awin" in the panel: brings the tab that asked to the front (its group opened), else
+// opens Awin in the record's window
+async function showSignin(id) {
+  const run = await getRun(id);
+  if (!run) return { ok: false, error: "review not found" };
+  const s = run.signin;
+  const tab = s && s.tabId != null ? await chrome.tabs.get(s.tabId).catch(() => null) : null;
+  if (tab) {
+    if (tab.groupId != null && tab.groupId >= 0) await chrome.tabGroups.update(tab.groupId, { collapsed: false }).catch(() => {});
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    return { ok: true };
+  }
+  const windowId = await recordWindow(run);
+  await chrome.tabs.create(windowId != null ? { url: "https://ui.awin.com/", active: true, windowId } : { url: "https://ui.awin.com/", active: true });
+  return { ok: true, opened: true };
+}
 
 // ---------- Test transactions: search by MID (#merchantId), read, delete ----------
 async function testTxSearch(tabId, mid) {
@@ -557,12 +636,14 @@ const READ_PLAN = {
 const withTimeout = (p, ms) => Promise.race([p, new Promise((res) => setTimeout(() => res({ ok: false, timeout: true, error: `no answer after ${ms / 1000} s` }), ms))]);
 async function readPage(id, p, tabId, mid) {
   const plan = READ_PLAN[p.key] || READ_PLAN.default;
-  let r;
+  let r, signins = 0;
   for (let i = 1; i <= plan.tries; i++) {
     await stopCheck(id); // no new try, no reload after Stop
     const t0 = Date.now();
     r = await withTimeout(p.key === "testtx" ? readTestTx(tabId, mid) : scrapePage(tabId, p.key, mid), plan.ms);
-    await runLog(id, "debug", p.name, `try ${i}/${plan.tries}: ${r.ok ? "read" : r.error || "failed"} in ${Math.round((Date.now() - t0) / 1000)} s`);
+    await runLog(id, "debug", p.name, `try ${i}/${plan.tries}: ${r.signin ? "sign-in asked" : r.ok ? "read" : r.error || "failed"} in ${Math.round((Date.now() - t0) / 1000)} s`);
+    // sign-in asked: wait for the TC, then read this page again (the try doesn't count)
+    if (r.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tabId)) { i--; continue; }
     if (r.signin || plan.done(r)) return r;
     if (i < plan.tries) { await chrome.tabs.reload(tabId).catch(() => {}); await settle(tabId); }
   }
@@ -814,7 +895,9 @@ async function applyMainBatch(id, changes) {
     }
   };
   try {
-    if (await awin(tab.id, "signinShown").catch(() => false)) { entries.forEach((e) => { e.signin = true; e.error = "sign-in needed"; }); return entries; }
+    let shown = await awin(tab.id, "signinShown").catch(() => false);
+    if (shown && await signinThenBack(id, tab.id)) shown = await awin(tab.id, "signinShown").catch(() => false);
+    if (shown) { entries.forEach((e) => { e.signin = true; e.error = "sign-in needed"; }); return entries; }
     // native alert()/confirm() would freeze the page in a background tab: record / answer OK
     await inPage(tab.id, () => {
       window.__oirAlerts = [];
@@ -909,11 +992,14 @@ async function applyOne(id, change) {
   const entry = { id: change.id, page: change.area, field: change.field, from: change.from, to: change.to, at: new Date().toISOString(), verified: false };
   const tab = await openBg(run, url);
   const attempts = change.pageKey === "prejoin" ? PREJOIN_ATTEMPTS : 1;
+  let signins = 0;
   try {
     for (let i = 1; i <= attempts; i++) {
       await stopCheck(id);
       const r = await awinApply(tab.id, change, run.awinId);
       await runLog(id, r.ok ? "debug" : "warn", "fix", `${change.area} · ${change.field} (try ${i}):`, r);
+      // sign-in asked: wait for the TC, then the same fix again on the same page (the try doesn't count)
+      if (r.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tab.id)) { i--; continue; }
       if (r.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
       if (!r.ok) {
         entry.error = r.error || "failed";
@@ -957,9 +1043,11 @@ async function deleteTestTransactions(id, change) {
   const entry = { id: change.id, page: change.area, field: change.field, from: change.from, to: "", at: new Date().toISOString(), verified: false, refs: [] };
   const tab = await openBg(run, pageDef("testtx").url());
   try {
+    let signins = 0;
     for (let i = 1; i <= 5; i++) {
       await stopCheck(id);
       const found = await testTxSearch(tab.id, run.awinId);
+      if (found.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tab.id)) { i--; continue; }
       if (found.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
       if (!found.ok) { entry.error = found.error; break; }
       await runLog(id, "debug", "test transactions", `search ${i}: ${found.rows.length} row(s)`, found.rows.map((r) => r.ref));
@@ -968,6 +1056,8 @@ async function deleteTestTransactions(id, change) {
       await inPage(tab.id, () => { window.confirm = () => true; }, [], "MAIN").catch(() => {});
       const r = await awinNav(tab.id, "ttDelete", run.awinId);
       await runLog(id, r.ok ? "debug" : "warn", "test transactions", `delete ${i}:`, r);
+      // sign-in asked: wait for the TC, then search again (whatever was deleted is no longer listed)
+      if (r.signin && signins++ < SIGNIN_TRIES && await signinThenBack(id, tab.id)) { i--; continue; }
       if (r.signin) { entry.signin = true; entry.error = "sign-in needed"; return entry; }
       if (!r.ok) { entry.error = r.error; break; }
       const refs = r.refs || found.rows.map((x) => x.ref);
@@ -1140,6 +1230,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     oirRetrySf: async () => { await finishSalesforce(msg.runId); return { ok: true }; },
     oirResume: () => resumeRun(msg.runId, msg.choice),
     oirStop: () => stopRun(msg.runId),
+    oirShowSignin: () => showSignin(msg.runId),
     oirDescribe: () => describePages(msg.runId),
     oirChatterText: async () => { const r = await getRun(msg.runId); return r ? { ok: true, text: r.chatterText || C.chatterText(r) } : { ok: false }; }
   };

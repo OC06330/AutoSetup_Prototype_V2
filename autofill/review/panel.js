@@ -360,6 +360,14 @@ function holdBox(run) {
   return box;
 }
 
+// Awin asked to sign in during the review: a link to the tab that asked. The review waits, and goes on
+// by itself from that page once the TC is signed in.
+function signinBox(run) {
+  const link = h("a", { href: "#", onclick: (e) => { e.preventDefault(); chrome.runtime.sendMessage({ action: "oirShowSignin", runId: run.id }).catch(() => {}); } }, "Sign in to Awin");
+  return h("div", { class: "warn-line signin" }, "Awin asked you to sign in (the session ran out). ", link,
+    h("div", { class: "muted" }, "Sign in there: the review goes on by itself from the page where it stopped."));
+}
+
 // Stop a review that is reading or fixing. Two clicks, so a stray one doesn't stop it.
 function stopButton(run) {
   const sure = confirmStop === run.id;
@@ -381,7 +389,8 @@ function stopButton(run) {
 function card(run) {
   const el = h("div", { class: `box run ${run.state}` });
   el.append(h("div", {}, h("b", {}, run.name || "Programme"), ` · MID ${run.awinId}`));
-  el.append(h("div", { class: "status" }, STATE[run.state] || run.state, run.error ? `: ${run.error}` : ""));
+  el.append(h("div", { class: "status" }, run.signin && STOPPABLE.includes(run.state) ? "Waiting for you: sign in to Awin" : STATE[run.state] || run.state, run.error ? `: ${run.error}` : ""));
+  if (run.signin && STOPPABLE.includes(run.state)) el.append(signinBox(run));
   el.append(h("div", { class: "muted" }, `Inputs (${run.inputsSource || "form"}): ${C.inputsLine(run.inputs)}`));
   if (view === "history") el.append(h("div", { class: "muted" }, new Date(run.startedAt).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })));
 

@@ -28,6 +28,7 @@ const keyOf = (url) =>
   /mobile-tracking/.test(url) ? "mobile" : /pre-join/.test(url) ? "prejoin" :
   /migrated-advertiser/.test(url) ? "migrated" : /test-transactions/.test(url) ? "testtx" : /lightning/.test(url) ? "sf" : "site";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let signedOut = false; // Awin's session ran out: Fee manager shows the sign-in until the TC signs in
 function fields(k) {
   switch (k) {
     case "commission": return { groups: [{ name: "DEFAULT", type: "Percentage", value: 8 }] };
@@ -42,6 +43,7 @@ async function page(url, method, a) {
   const k = keyOf(url);
   if (method === "pageReady" || method === "pageErrors") return method === "pageErrors" ? [] : undefined;
   if (method === "signinShown") return false;
+  if (method === "scrape" && signedOut && k === "fees") { ev("SIGNIN asked on fees"); return { ok: false, signin: true, url }; }
   if (method === "scrape") { await sleep(DELAY[k]); ev(`read ${k}`); return { ok: true, idConfirmed: true, url, errors: [], fields: fields(k) }; }
   if (method === "ttSearch") return { ok: true, submitted: true };
   if (method === "saveStatus") return { state: "confirmed", how: "sim" };
@@ -130,7 +132,8 @@ const chrome = {
 };
 const ctx = {
   chrome, console: { ...console, debug: () => {}, info: () => {}, log: () => {} }, setTimeout, clearTimeout, setInterval, clearInterval,
-  crypto: require("crypto").webcrypto, URL, fetch: async (u) => { if (SLOW) await new Promise(() => {}); await sleep(100); ev("fetch " + u); return { ok: true, json: async () => ({ myshopify_domain: "breggz-dc0shy6m.myshopify.com" }) }; },
+  crypto: require("crypto").webcrypto, URL, fetch: async (u) => {
+    if (/migrated-advertiser-settings/.test(u)) return { url: u, ok: true, status: 200, text: async () => (signedOut ? '<form><input type="password"></form>' : "<html>settings</html>") }; if (SLOW) await new Promise(() => {}); await sleep(100); ev("fetch " + u); return { ok: true, json: async () => ({ myshopify_domain: "breggz-dc0shy6m.myshopify.com" }) }; },
   Promise, Date, JSON, Math, Object, Array, String, Number, RegExp, Error, Set, Map
 };
 ctx.self = ctx; ctx.globalThis = ctx;
@@ -240,6 +243,26 @@ const ENDED = ["done", "failed", "waiting_sf", "blocked"];
     checks.push(["stop: the MID is free for a new review", !!next, ""]);
     await send({ action: "oirStop", runId: next.slice(7) });
     await sleep(2500);
+  }
+
+  // Awin asks to sign in during the review: it waits (run.signin, for the panel's link), and once the
+  // TC is signed in it reads that page again and goes on to the end
+  {
+    signedOut = true;
+    const k = await start(baseInputs);
+    let waiting = null;
+    for (let i = 0; i < 100 && !waiting; i++) { await sleep(100); if (store[k] && store[k].signin) waiting = store[k]; }
+    const show = waiting ? await send({ action: "oirShowSignin", runId: k.slice(7) }) : null;
+    await sleep(1000);
+    const stillWaiting = !!(store[k] && store[k].signin) && !["done", "waiting_sf"].includes(store[k].state);
+    signedOut = false; // the TC signs in
+    const end = await until(k, ENDED);
+    checks.push(
+      ["sign-in: the review waits, with the tab that asked", !!waiting && waiting.signin.tabId != null, JSON.stringify(waiting && waiting.signin)],
+      ["sign-in: the panel's link brings that tab up", !!show && show.ok === true, JSON.stringify(show)],
+      ["sign-in: nothing finishes while waiting", stillWaiting, store[k] && store[k].state],
+      ["sign-in: goes on after the sign-in and ends", ["done", "waiting_sf"].includes(end.state) && !end.signin, end.state + " " + end.error],
+      ["sign-in: Fee manager read again after the sign-in", end.ui.fees && end.ui.fees.ok === true, JSON.stringify(end.ui.fees)]);
   }
 
   // the panel opens docked in Chrome's side panel of the record's window, straight from the click;

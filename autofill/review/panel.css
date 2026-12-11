@@ -59,3 +59,4 @@ button.by-hand { display: block; margin: 6px 0; }
 .run.stopped { border-left-color: #666; }
 .run.stopped .status { color: #666; }
 button.stop { border-color: #bc2f32; color: #bc2f32; }
+.signin a { color: #014486; font-weight: 600; cursor: pointer; }
