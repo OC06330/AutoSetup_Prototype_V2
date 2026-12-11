@@ -2,6 +2,7 @@
 // - parseChecklist: contract inputs from the "Implementation Checklist" Chatter post
 // - runChecks: check rows, the UI fixes to apply, Salesforce updates
 // - chatterText: the short, fixed-template Chatter comment
+// - checksText: every check, page by page, posted under it so Chatter keeps a record of all that was reviewed
 (function (root) {
   const F = root.OIRFields || (typeof require !== "undefined" ? require("./fields.js") : null);
 
@@ -677,7 +678,22 @@
     return L.join("\n");
   }
 
-  const api = { runChecks, chatterText, needsLook, parseChecklist, parseSetupNote, parseRecordChecklist, mergeInputs, missingInputs, inputsLine, compareUrl, normUrl, domainOf, num, yesNo, offerName, parseAppend, parseAnalytics, parseMoney };
+  // Every check, page by page, as in the panel's "All checks": posted under the summary, so the record's
+  // Chatter documents everything the review looked at, not only what needs a person.
+  const MARK = { pass: "✅", fail: "❌", review: "⚠️", skipped: "➖" };
+  function checksText(run) {
+    const checks = (run.result && run.result.checks) || [];
+    if (!checks.length) return "";
+    const L = ["", "Everything checked:"];
+    let area = null;
+    for (const c of checks) {
+      if (c.area !== area) { area = c.area; L.push("", area); }
+      L.push(`${MARK[c.result] || "•"} ${c.check}: ${c.ui}${c.expected ? ` (expected ${c.expected})` : ""}${c.note ? ` · ${c.note}` : ""}`);
+    }
+    return L.join("\n");
+  }
+
+  const api = { runChecks, chatterText, checksText, needsLook, parseChecklist, parseSetupNote, parseRecordChecklist, mergeInputs, missingInputs, inputsLine, compareUrl, normUrl, domainOf, num, yesNo, offerName, parseAppend, parseAnalytics, parseMoney };
   root.OIRChecks = api;
   if (typeof module !== "undefined") module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

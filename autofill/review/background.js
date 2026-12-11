@@ -1137,8 +1137,10 @@ async function finishSalesforce(id) {
 
     if (!run.chatter || !run.chatter.ok) {
       await stepStart(id, "chatter", "Salesforce: post to Chatter");
-      let text = C.chatterText(run);
-      if (text.length > 9500) text = text.slice(0, 9400) + "\n…";
+      // the summary, then every check page by page (Chatter's limit is 10,000 characters: the list is cut first)
+      const summary = C.chatterText(run), all = C.checksText(run);
+      let text = summary + (all ? "\n" + all : "");
+      if (text.length > 9500) text = text.slice(0, 9300) + "\n… (the full list is under All checks in the review panel)";
       // last line: @Integrator, who does the Tech sign-off and talks to the client
       const mention = run.sf.integrator ? { name: run.sf.integrator, note: "Internal Review done: please review and complete the Tech sign-off." } : null;
       if (!mention) await runLog(id, "warn", "chatter", "no Integrator / Assigned TC on the record: posted without @mention");

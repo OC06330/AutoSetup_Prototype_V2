@@ -47,6 +47,9 @@ const running = { [`oirRun_r1`]: { id: "r1", recordId: REC, awinId: "131530", st
   await sleep(300);
   const startText = p.w.document.getElementById("start").textContent;
   ok(!p.sent.includes("oirChecklist") && /is running for this record/.test(startText), "running review: popup does not search Chatter again");
+  const again = Array.from(p.w.document.querySelectorAll("#start button")).find((b) => /Start a new review/.test(b.textContent));
+  ok(again && again.disabled && /Stop the review in progress/.test(startText), "running review: Start a new review is grey until it is stopped");
+  again.disabled = false; // as once the review has stopped
   // ... until "Start a new review"
   Array.from(p.w.document.querySelectorAll("#start button")).find((b) => /Start a new review/.test(b.textContent)).click();
   await sleep(300);

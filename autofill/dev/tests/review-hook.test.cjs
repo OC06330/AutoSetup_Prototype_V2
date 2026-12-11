@@ -115,7 +115,7 @@ test("IR panel: Manually add information opens every field at once, stops the Ch
   const byHand = Array.from(p.d.querySelectorAll("#start button")).find((b) => b.textContent === "Manually add information");
   assert.ok(byHand && !byHand.disabled);
   byHand.click();
-  for (const name of ["commissionValue", "validationDays", "offerOverride", "autoApprove"]) assert.ok(p.d.querySelector(`[name="${name}"]`), `${name} shown at once`);
+  for (const name of ["commissionValue", "validationDays", "offerOverride", "autoApprove", "trackingFeeValue"]) assert.ok(p.d.querySelector(`[name="${name}"]`), `${name} shown at once`);
   assert.ok(p.tabsSent.includes("oirStopSearch"), "the Chatter search is stopped");
   assert.equal(byHand.hidden, true);
   p.d.querySelector('input[name="commissionValue"]').value = "7";
@@ -136,21 +136,25 @@ test("IR panel: Manually add information opens every field at once, stops the Ch
   assert.equal(start.inputsSource, "form");
 });
 
-test("IR panel: fields opened by hand get what the search found, without replacing what the TC typed", async () => {
+test("IR panel: Manually add information stops the automatic reading: what it finds afterwards is not used", async () => {
   const p = panel("?tab=7&mid=131530", { signedIn: true }, { found: true, recordChecklist: true, setupNote: null, checklistPost: false,
     inputs: { recordChecklist: true, offerOverride: "Accelerate", commissionType: "Percentage", commissionValue: "8", validationDays: 30 }, missing: [], differences: [] }, { checklistDelay: 300 });
   await sleep(50);
   Array.from(p.d.querySelectorAll("#start button")).find((b) => b.textContent === "Manually add information").click();
   p.d.querySelector('input[name="validationDays"]').value = "60";
   await sleep(700);
-  assert.equal(p.d.querySelector('input[name="commissionValue"]').value, "8", "filled from the record");
-  assert.equal(p.d.querySelector('select[name="offerOverride"]').value, "Accelerate");
+  assert.equal(p.d.querySelector('input[name="commissionValue"]').value, "", "not filled from the record");
+  assert.equal(p.d.querySelector('select[name="offerOverride"]').value, "");
   assert.equal(p.d.querySelector('input[name="validationDays"]').value, "60", "the TC's own value stays");
+  assert.match(p.d.querySelector("#start").textContent, /Automatic reading stopped/);
+  p.d.querySelector('input[name="commissionValue"]').value = "9";
+  p.d.querySelector('select[name="offerOverride"]').value = "Access";
   p.d.querySelector("#start form").dispatchEvent(new p.w.Event("submit", { cancelable: true }));
   await sleep(100);
   const start = p.sent.find((m) => m.action === "oirStart");
   assert.equal(start.inputs.validationDays, 60);
-  assert.equal(start.inputsSource, "record + form");
+  assert.equal(start.inputs.commissionValue, "9");
+  assert.equal(start.inputsSource, "form");
 });
 
 test("IR panel: Just open the IR tabs does what the 🔎 IR button always did", async () => {

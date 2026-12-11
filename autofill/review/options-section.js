@@ -4,6 +4,11 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   if (!$('oir-locs')) return;
+  // The Region → page path table is no longer shown (the user, 2026-12-11): the review still learns each
+  // region's path by itself (oirRegionLoc), and tries us first without one. Its markup is in
+  // autofill/options.html, outside the IR, so the block is taken off the page here.
+  const locCard = $('oir-locs').closest('section.card');
+  if (locCard) locCard.remove();
   const local = () => (globalThis.chrome && chrome.storage && chrome.storage.local) || null;
   const say = (id, text) => { $(id).textContent = text; };
 
@@ -12,6 +17,7 @@
     if (!store) return;
     const { oirRegionLoc = {} } = await store.get('oirRegionLoc');
     const body = $('oir-locs');
+    if (!body) return;
     body.textContent = '';
     const pairs = Object.entries(oirRegionLoc);
     if (!pairs.length) {
@@ -36,7 +42,7 @@
     }
   }
 
-  $('oir-add').addEventListener('click', async () => {
+  if ($('oir-add')) $('oir-add').addEventListener('click', async () => {
     const store = local();
     const region = $('oir-region').value.trim();
     const loc = $('oir-loc').value.trim().toLowerCase();

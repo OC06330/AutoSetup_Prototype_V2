@@ -67,11 +67,23 @@ async function askTab(tabId, action, extra) {
 
 // After Run, or when a review of this record is running / just finished: no automatic Chatter
 // search, only a button to start a new review (the form starts empty)
-function startAgainBox(text) {
+// "Start a new review" stays grey while that review is in progress: the TC stops it first (Stop review)
+// or waits for it to end. renderRuns() unlocks it when the run's state changes.
+function startAgainBox(text, run) {
   const box = document.getElementById("start");
   box.textContent = "";
-  box.append(h("div", { class: "box" }, h("div", {}, text),
-    h("button", { class: "primary", onclick: () => renderStart({ force: true }) }, "Start a new review")));
+  const btn = h("button", { class: "primary", "data-run": run ? run.id : null, onclick: () => renderStart({ force: true }) }, "Start a new review");
+  box.append(h("div", { class: "box" }, h("div", {}, text), btn, h("div", { class: "muted lock-note" })));
+  lockStart(run);
+}
+function lockStart(run) {
+  const btn = document.querySelector("#start button[data-run]");
+  if (!btn || !run || btn.dataset.run !== run.id) return;
+  const busy = BUSY.includes(run.state);
+  btn.disabled = busy;
+  btn.title = busy ? "A review is in progress: stop it first, or wait for it to end" : "";
+  const note = document.querySelector("#start .lock-note");
+  if (note) note.textContent = busy ? (run.state === "held" ? "Choose below (carry on or stop) before starting a new review." : "Stop the review in progress (Stop review below) to start a new one.") : "";
 }
 const RECENT_MS = 10 * 60 * 1000;
 
@@ -113,7 +125,7 @@ async function renderStart(opts = {}) {
         ? `A review of MID ${recent.awinId} was stopped ${Math.round((Date.now() - recent.finishedAt) / 60000)} min ago for this record: see it below.`
         : ACTIVE.includes(recent.state)
         ? `A review of MID ${recent.awinId} is running for this record: follow it below.`
-        : `A review of MID ${recent.awinId} finished ${Math.round((Date.now() - recent.finishedAt) / 60000)} min ago for this record: see it below.`);
+        : `A review of MID ${recent.awinId} finished ${Math.round((Date.now() - recent.finishedAt) / 60000)} min ago for this record: see it below.`, recent);
       return;
     }
   }
@@ -180,6 +192,8 @@ async function renderStart(opts = {}) {
     validate();
   }
 
+  // byHand: "Manually add information" was clicked: the automatic reading of the inputs stops, and
+  // what it found is not used (the record's other fields are still read: the review needs them)
   const state = { checklist: null, record: null, missing: [], pre: {}, tabError: "", problems: [], byHand: false, pending: false, starting: false };
   const spin = (el, text) => { el.textContent = ""; el.append(h("span", { class: "spin" }), " " + text); };
 
@@ -234,14 +248,14 @@ async function renderStart(opts = {}) {
     const collected = { recordId: state.record.recordId, recordUrl: state.record.recordUrl, sf: state.record.sf, checklist: cl };
     const res = await chrome.runtime.sendMessage({
       action: "oirStart", mid, signedIn, inputs, tabId: activeTab.id, collected,
-      inputsSource: [cl.recordChecklist && "record", cl.setupNote && "setup note", cl.checklistPost && "checklist", (!cl.found || state.missing.length || state.byHand) && "form"].filter(Boolean).join(" + ") || "form"
+      inputsSource: state.byHand ? "form" : [cl.recordChecklist && "record", cl.setupNote && "setup note", cl.checklistPost && "checklist", (!cl.found || state.missing.length) && "form"].filter(Boolean).join(" + ") || "form"
     });
     if (!res || !res.ok) { L.error("popup", "could not start:", res && res.error); err.textContent = (res && res.error) || "Could not start."; state.starting = false; return; }
     L.info("popup", `review started for MID ${mid}`, res.runId);
     // clear the form and its saved draft, so reopening the popup does not start over
     await chrome.storage.session.remove("oirDraft");
     form.reset();
-    startAgainBox(`Review of MID ${mid} started: follow it below.`);
+    startAgainBox(`Review of MID ${mid} started: follow it below.`, { id: res.runId, state: "running" });
   }
 
   // The input fields, each added once: the ones still missing after the search, or all of them by hand.
@@ -264,21 +278,17 @@ async function renderStart(opts = {}) {
     el.dataset.field = name;
     clFields.append(el);
   }
-  // Fields opened by hand before the search finished: what it found goes into the ones still empty
-  function fillEmptyFields() {
-    const pre = state.pre;
-    const set = (name, value) => { const el = form.elements[name]; if (el && !String(el.value || "").trim() && value !== undefined && value !== null && value !== "") el.value = value; };
-    set("commissionValue", pre.commissionValue);
-    if (pre.commissionValue && form.elements.commissionValue && form.elements.commissionValue.value === String(pre.commissionValue) && pre.commissionType) form.elements.commissionType.value = pre.commissionType;
-    set("validationDays", pre.validationDays);
-    set("offerOverride", pre.offerOverride);
-  }
   function openByHand() {
     state.byHand = true;
     byHand.hidden = true;
-    for (const name of FIELDS.slice(0, 4)) addField(name);
-    // stop the Chatter search, so the record's other fields are read straight away
+    state.pre = {}; // nothing from the automatic reading: only what the TC types
+    for (const el of Array.from(clFields.children)) el.remove();
+    for (const name of FIELDS) addField(name); // tracking fee included (optional)
+    // stop the automatic reading (marketing checklist, setup note, Chatter) now; the record's other
+    // fields are read straight away
     if (!state.checklist && activeTab) askTab(activeTab.id, "oirStopSearch").catch(() => {});
+    clStatus.textContent = "";
+    clStatus.append(h("div", { class: "muted" }, "Automatic reading stopped: fill in the details below."));
     const first = clFields.querySelector('[name="commissionValue"]');
     if (first) first.focus();
     validate();
@@ -298,12 +308,17 @@ async function renderStart(opts = {}) {
   // the record tab stays on Chatter (loading older posts if needed) until the post is read
   const t0 = Date.now();
   spin(clStatus, "Reading the record's marketing checklist, then the setup note and “Implementation Checklist” in Chatter…");
-  const tick = setInterval(() => spin(clStatus, `Reading the record's marketing checklist, then the setup note and “Implementation Checklist” in Chatter… ${Math.round((Date.now() - t0) / 1000)} s (loading older posts if needed)`), 1000);
+  const tick = setInterval(() => !state.byHand && spin(clStatus, `Reading the record's marketing checklist, then the setup note and “Implementation Checklist” in Chatter… ${Math.round((Date.now() - t0) / 1000)} s (loading older posts if needed)`), 1000);
   let cl;
   const midNow = midInput.value.trim();
   try { cl = await askTab(activeTab.id, "oirChecklist", /^\d{3,}$/.test(midNow) ? { mid: midNow } : {}); } catch (e) { cl = { ok: false, error: e.message }; }
   clearInterval(tick);
-  if (!cl || !cl.ok) {
+  if (state.byHand && cl && cl.ok) {
+    // stopped by "Manually add information": its findings are not used
+    state.checklist = cl.checklist;
+    state.missing = [];
+    validate();
+  } else if (!cl || !cl.ok) {
     L.error("popup", "reading the Chatter failed:", cl && cl.error);
     state.tabError = "could not read the record: reload the Salesforce page";
     clStatus.textContent = ""; clStatus.append(h("div", { class: "err" }, (cl && cl.error) || "Could not read the record. Reload the page and try again."));
@@ -311,26 +326,27 @@ async function renderStart(opts = {}) {
     startWhenRead();
     return;
   }
-  state.checklist = cl.checklist;
-  if (cl.checklist.setupNote) fillMid(cl.checklist.setupNote.mid, "the setup note");
-  state.pre = cl.checklist.inputs || {};
-  state.missing = cl.checklist.found ? cl.checklist.missing : C.missingInputs({});
-  clStatus.textContent = "";
-  const k = cl.checklist;
-  // where the inputs come from: the record's marketing checklist, then the setup note (the backup), then
-  // the checklist post (the contract's approval), then the form
-  const from = k.recordChecklist
-    ? `the record's marketing checklist${k.setupNote ? " (setup note as backup)" : ""}${k.checklistPost ? " (approval from “Implementation Checklist”)" : ""}`
-    : k.setupNote ? (k.checklistPost ? "the setup note (approval from “Implementation Checklist”)" : "the setup note") : "“Implementation Checklist”";
-  if (k.stopped && !k.found) clStatus.append(h("div", { class: "muted" }, "Chatter search stopped: enter the details below."));
-  else if (!k.found) clStatus.append(h("div", { class: "warn-line" }, `Nothing on the record's marketing checklist, and no setup note and no “Implementation Checklist” in the ${k.posts || 0} post(s) of this record's Chatter. Fill in the inputs:`));
-  else if (state.missing.length) clStatus.append(h("div", { class: "warn-line" }, `Read from ${from}, but some inputs are missing. Fill them in:`));
-  else clStatus.append(h("div", { class: "ok-line" }, `✅ From ${from}: `, C.inputsLine(state.pre)));
-  if (k.setupNote && k.setupNote.mid && midInput.value.trim() && k.setupNote.mid !== midInput.value.trim()) clStatus.append(h("div", { class: "warn-line" }, `The setup note is for MID ${k.setupNote.mid}.`));
-  for (const d of k.differences || []) clStatus.append(h("div", { class: "muted" }, `${d}.`));
-  for (const name of FIELDS) if (state.missing.includes(name)) addField(name);
-  if (state.byHand) fillEmptyFields();
-  validate();
+  if (!state.byHand) {
+    state.checklist = cl.checklist;
+    if (cl.checklist.setupNote) fillMid(cl.checklist.setupNote.mid, "the setup note");
+    state.pre = cl.checklist.inputs || {};
+    state.missing = cl.checklist.found ? cl.checklist.missing : C.missingInputs({});
+    clStatus.textContent = "";
+    const k = cl.checklist;
+    // where the inputs come from: the record's marketing checklist, then the setup note (the backup), then
+    // the checklist post (the contract's approval), then the form
+    const from = k.recordChecklist
+      ? `the record's marketing checklist${k.setupNote ? " (setup note as backup)" : ""}${k.checklistPost ? " (approval from “Implementation Checklist”)" : ""}`
+      : k.setupNote ? (k.checklistPost ? "the setup note (approval from “Implementation Checklist”)" : "the setup note") : "“Implementation Checklist”";
+    if (k.stopped && !k.found) clStatus.append(h("div", { class: "muted" }, "Chatter search stopped: enter the details below."));
+    else if (!k.found) clStatus.append(h("div", { class: "warn-line" }, `Nothing on the record's marketing checklist, and no setup note and no “Implementation Checklist” in the ${k.posts || 0} post(s) of this record's Chatter. Fill in the inputs:`));
+    else if (state.missing.length) clStatus.append(h("div", { class: "warn-line" }, `Read from ${from}, but some inputs are missing. Fill them in:`));
+    else clStatus.append(h("div", { class: "ok-line" }, `✅ From ${from}: `, C.inputsLine(state.pre)));
+    if (k.setupNote && k.setupNote.mid && midInput.value.trim() && k.setupNote.mid !== midInput.value.trim()) clStatus.append(h("div", { class: "warn-line" }, `The setup note is for MID ${k.setupNote.mid}.`));
+    for (const d of k.differences || []) clStatus.append(h("div", { class: "muted" }, `${d}.`));
+    for (const name of FIELDS) if (state.missing.includes(name)) addField(name);
+    validate();
+  }
 
   // 2. Record fields
   spin(recStatus, "Reading the record's fields…");
@@ -498,6 +514,8 @@ async function renderRuns() {
     c.querySelectorAll("details").forEach((d, i) => { d.dataset.k = r.id + i; if (openKeys.has(d.dataset.k)) d.open = true; });
     box.append(c);
   });
+  const lockId = (document.querySelector("#start button[data-run]") || {}).dataset;
+  if (lockId && lockId.run && all[PREFIX + lockId.run]) lockStart(all[PREFIX + lockId.run]);
   document.getElementById("historyBtn").textContent = view === "history" ? "← Back" : "History";
   const empty = document.getElementById("empty");
   empty.textContent = runs.length ? "" : view === "history" ? "No reviews yet." : "";
