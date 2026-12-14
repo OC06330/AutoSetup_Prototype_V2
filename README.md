@@ -26,7 +26,7 @@ This is the **prototype**: AutoSetup and the Internal Review are being tested he
 - **Always visible.** The extension's toolbar button shows every scan; the checklist panel says exactly what it filled; the setup and the review show each page's progress and post a summary to Chatter.
 - **Safe by design.** Moonfill checks the result belongs to the MID you scanned. The checklist checks nothing else on the record changed before saving. The setup and the review check you're signed in to Awin and work on that one MID only, and the review deletes only that MID's test transactions. If a check fails, nothing is posted or saved.
 - **A safety net.** **Force paste** and **Copy result** for scans; **Fill only** for the checklist and the setup; **Retry failed pages** for the setup; **Retry Salesforce + Chatter** for the review.
-- **Your way.** One **Settings** page for all four tools: shared settings first (menu style, reading client websites, date format), then one block per tool.
+- **Your way.** One **Settings** page for all four tools: shared settings first (menu style, where the setup and the review open, reading client websites, date format), then one block per tool.
 
 ---
 
@@ -96,17 +96,17 @@ These are in the **📋 Checklist Autofill** block of the Settings page, with **
 
 | Block | Settings |
 |---|---|
-| **Shared** | **Menu style** (panel or floating button); **Reading client websites** (one permission, used by the checklist's platform detection, the setup's Shopify address and Access query string, and the review's platform check); **Date format in Salesforce** (DD/MM/YYYY or MM/DD/YYYY, for the checklist's and the review's dates) |
+| **Shared** | **Menu style** (panel or floating button); **Where the tools open** (the 🚀 setup as a box in the middle or a sidebar on the right; the 🔎 Internal Review in the browser's sidebar or a floating window); **Reading client websites** (one permission, used by the checklist's platform detection, the setup's Shopify address and Access query string, and the review's platform check); **Date format in Salesforce** (DD/MM/YYYY or MM/DD/YYYY, for the checklist's and the review's dates) |
 | **🌙 Moonfill** | none of its own (scans and their history are in the toolbar icon) |
 | **📋 Checklist Autofill** | what each of the 45 checklist fields is filled with |
-| **🚀 AutoSetup** | none of its own (it uses Reading client websites) |
-| **🔎 Internal Review** | Region → page path (`{loc}`) pairs; clear the review history |
+| **🚀 AutoSetup** | none of its own (it uses Reading client websites and Where the tools open) |
+| **🔎 Internal Review** | clear the review history (the Region → page path pairs are learned by themselves and no longer shown, since v0.2.24) |
 
 Settings are yours alone. They follow your Edge or Chrome profile and take effect on your next click.
 
 ### New Implementation setup
 
-Clicking **🚀 New Implementation** on a record sets up the programme in Awin. Everything comes from the record:
+Clicking **🚀 New Implementation** on a record sets up the programme in Awin. Its box opens in the middle of the page, or as a sidebar on the right if you choose that in **Settings → Where the tools open**. Everything comes from the record:
 
 | Setup value | Taken from |
 |---|---|
@@ -159,22 +159,22 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.24 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.25 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
 
 ### Internal Review
 
-**🔎 IR** on an Implementation record opens the **Internal Review** panel (Optimus IR v0.2.23, built by Kaio Da Mota and folded into this prototype) in a small window next to the record:
+**🔎 IR** on an Implementation record opens the **Internal Review** panel (Optimus IR v0.2.24, built by Kaio Da Mota and folded into this prototype) in the browser's sidebar, docked on the right (or in a small floating window, if you choose that in **Settings → Where the tools open**):
 
 1. The MID comes from the record, and the panel checks you're signed in to Awin (**Sign in to Awin** if not).
-2. It reads the record's **marketing checklist** first, the same fields the setup reads: Platform Offer, Commission type and Commission Amount, and Auto validation period. The **setup's own Chatter note** ("New Implementation setup for MID …") is the backup for anything the checklist doesn't say. The note also tells the review which setup pages needed a look, and its validation value stands when it matches the record ("already set, kept" on Access). A post titled **Implementation Checklist** fills what neither says (the contract's publisher approval; otherwise approval is manual, as the setup sets it). The tracking fee is optional. Anything missing gets a small form, and any differences between the sources are shown in the panel. If you know the details aren't there, **Enter the details by hand** opens every field at once and stops the Chatter search. **Run Internal Review** is never greyed out: clicked early, it says what's missing, or starts by itself as soon as the record has been read.
+2. It reads the record's **marketing checklist** first, the same fields the setup reads: Platform Offer, Commission type and Commission Amount, and Auto validation period. The **setup's own Chatter note** ("New Implementation setup for MID …") is the backup for anything the checklist doesn't say. The note also tells the review which setup pages needed a look, and its validation value stands when it matches the record ("already set, kept" on Access). A post titled **Implementation Checklist** fills what neither says (the contract's publisher approval; otherwise approval is manual, as the setup sets it). The tracking fee is optional. Anything missing gets a small form, and any differences between the sources are shown in the panel. If you know the details aren't there, **Manually add information** opens every field at once, stops the automatic reading and uses only what you type. **Run Internal Review** is never greyed out: clicked early, it says what's missing, or starts by itself as soon as the record has been read.
 3. **Run Internal Review** reads 11 Awin UI pages in a collapsed **IR <MID>** tab group (each tab closes as soon as it's done), all at once where it can, runs the checks and fixes what it may: dedup pair in the query string append, awc, accepted domains (Shopify's myshopify domain too), SingleView, mobile tracking, test publishers 111 and 45628, validation period and manual approval. Each fix is saved and read back.
 4. It deletes the programme's test transactions, last, once everything else is done. If the report has anything for a person to check (a fix that didn't stick, a **To check**, a page not checked, or a test transaction that isn't in Tracking diagnosis), the review **keeps the test transactions** and waits. The panel lists what to check, with **Carry on and delete test transactions**, **Stop: keep them** and **Open Tracking diagnosis** (to look at the test transactions first). Either way it then updates the record and posts the report, which says whether they were deleted or kept. If everything passes, they're deleted straight away, as before.
 5. It fills blank record fields (voucher tracking, custom parameters, eCommerce platform, dedup parameter and channel, Link Builder, MT plugins activated, Successful Tracking Test), and posts a short report to Chatter that @mentions the integrator. The Tech sign-off stays with them.
 
-Shift-click 🔎 IR, or **Just open the IR tabs** in the panel, to only open the 11 IR pages as before. Its settings (region paths, history) are in its own block on the Settings page; its date format and site check are the shared ones. Full detail: [`autofill/review/README.md`](autofill/review/README.md).
+Shift-click 🔎 IR, or **Just open the IR tabs** in the panel, to only open the 11 IR pages as before. The panel opens in the browser's sidebar, or in a floating window if you choose that in **Settings → Where the tools open**. Its own settings (the review history) are in its own block on the Settings page; its date format and site check are the shared ones. Full detail: [`autofill/review/README.md`](autofill/review/README.md).
 
 ### Fields filled by both
 
@@ -328,6 +328,12 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**Choose where the setup and the review open; Internal Review v0.2.24 (3.0.25, 14 December 2026)**
+- **Settings → Where the tools open** (in Shared, under Menu style). Each tool has its own choice, saved as soon as you pick it:
+  - **🚀 AutoSetup:** **Box in the middle** (as before, with the page greyed out) or **Sidebar**, docked on the right of the record at full height, so the record stays usable next to it.
+  - **🔎 Internal Review:** **Sidebar** (the browser's side panel, the default since v0.2.24) or **Floating window**, a small window of its own that you can move anywhere.
+- **Internal Review v0.2.24, by Kaio Da Mota** (merged 11 December 2026): the panel docks in the browser's sidebar; nothing is read until you click 🔎 IR or **Start IR**; **Stop review** (click twice) closes the review's tabs and updates nothing in Salesforce; when Awin asks you to sign in, the review waits up to 5 minutes, tells you, and carries on from the same page; **Manually add information** (was "Enter the details by hand") uses only what you type; the Chatter post lists every check; the region paths are no longer shown in Settings. Full detail: [`autofill/review/README.md`](autofill/review/README.md).
 
 **Setup: page 3's dropdown cells; Internal Review: Open Tracking diagnosis (3.0.24, 9 December 2026)**
 - **Commission groups (page 3) no longer fails when a cell needs changing**, for example Commission Type on **Fixed** or Transaction Type on **Lead**. On Awin's table those two cells open only on a double-click, and then show a dropdown, not a box. The setup now double-clicks them, opens the dropdown's list if it isn't showing, and picks **Sale** and **Percentage** from it. It then checks the cell shows them. If the wanted option isn't in the list, the page says which options it has.

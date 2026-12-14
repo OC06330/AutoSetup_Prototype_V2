@@ -18,13 +18,23 @@
     return mid === '0' ? '' : mid;
   }
 
+  // Where the panel opens (Settings → Where the tools open): Chrome's side panel (the default) or a small
+  // window of its own ('window'). Kept here, read once, so the click's message goes out at once: Chrome
+  // opens the side panel only in answer to a click.
+  let view = 'sidepanel';
+  const setView = (settings) => { view = settings && settings.reviewView === 'window' ? 'window' : 'sidepanel'; };
+  try {
+    chrome.storage.sync.get('tcaSettings').then((saved) => setView(saved.tcaSettings), () => {});
+    chrome.storage.onChanged.addListener((changes, area) => { if (area === 'sync' && changes.tcaSettings) setView(changes.tcaSettings.newValue); });
+  } catch (e) { /* no extension storage (tests) */ }
+
   window.addEventListener('click', (event) => {
     const button = event.target && event.target.closest && event.target.closest('button.mf-ir');
     if (!button || button.disabled || event.shiftKey || !RECORD.test(location.pathname)) return;
     event.stopImmediatePropagation();
     event.preventDefault();
     try {
-      chrome.runtime.sendMessage({ action: 'oirOpenPanel', mid: readMid() }).catch(() => {});
+      chrome.runtime.sendMessage({ action: 'oirOpenPanel', mid: readMid(), view }).catch(() => {});
     } catch (e) { /* extension reloaded: the page needs a refresh */ }
   }, true);
 
@@ -32,7 +42,7 @@
   // false when this isn't an Implementation record.
   function open() {
     if (!RECORD.test(location.pathname)) return false;
-    try { chrome.runtime.sendMessage({ action: 'oirOpenPanel', mid: readMid() }).catch(() => {}); } catch (e) { return false; }
+    try { chrome.runtime.sendMessage({ action: 'oirOpenPanel', mid: readMid(), view }).catch(() => {}); } catch (e) { return false; }
     return true;
   }
 

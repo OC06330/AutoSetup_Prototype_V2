@@ -32,6 +32,7 @@
   button { font: inherit; font-weight: 600; padding: 6px 14px; border-radius: 4px; border: 1px solid var(--blue); background: var(--card); color: var(--blue); cursor: pointer; }
   button.primary { background: var(--blue); color: #fff; }
   .styles { display: grid; gap: 8px; }
+  .card h3 { font-size: 13px; margin: 12px 0 6px; }
   label.style { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   label.style:has(input:checked) { border-color: var(--blue); background: var(--changed); }
   .status[data-state="ok"] { color: var(--ok); }
@@ -75,6 +76,22 @@
         <label class="style"><input type="radio" name="menu-style" value="orb"> <span><strong>Floating button</strong><br><span class="muted">A round button you can drag anywhere. Hover it (or click to keep it open) for the menu, which can also start a Moonpull scan, the Internal Review or the New Implementation setup. Moonfill's own row of buttons on the record is then hidden, as the menu has the same buttons.</span></span></label>
       </div>
       <p id="style-status" class="muted" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card">
+      <h2>Where the tools open</h2>
+      <p class="muted">How the 🚀 setup and the 🔎 Internal Review show once you start them, whichever menu style you use. Saved as soon as you pick it; used the next time each one opens.</p>
+      <h3>🚀 AutoSetup</h3>
+      <div class="styles">
+        <label class="style"><input type="radio" name="setup-view" value="box"> <span><strong>Box in the middle</strong> (the original)<br><span class="muted">The page is greyed out behind it until you start or close it.</span></span></label>
+        <label class="style"><input type="radio" name="setup-view" value="sidebar"> <span><strong>Sidebar</strong><br><span class="muted">Docked on the right of the record, full height. The record stays usable next to it.</span></span></label>
+      </div>
+      <h3>🔎 Internal Review</h3>
+      <div class="styles">
+        <label class="style"><input type="radio" name="review-view" value="sidepanel"> <span><strong>Sidebar</strong> (Chrome's side panel)<br><span class="muted">Docked on the right of the browser window; stays open when you change tabs. If the browser won't open it, the floating window is used.</span></span></label>
+        <label class="style"><input type="radio" name="review-view" value="window"> <span><strong>Floating window</strong><br><span class="muted">A small window of its own next to the record's window, one per record. You can move it anywhere, even to another screen.</span></span></label>
+      </div>
+      <p id="view-status" class="muted" role="status" aria-live="polite"></p>
     </section>
 
     <section class="card">

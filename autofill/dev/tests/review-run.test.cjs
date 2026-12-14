@@ -282,6 +282,10 @@ const ENDED = ["done", "failed", "waiting_sf", "blocked"];
     const f = await send({ action: "oirOpenPanel", mid: "131530" }, { tab });
     checks.push(["panel: a window when the side panel won't open", f.ok && f.opened === true && windowsCreated === 1, JSON.stringify(f)]);
     sidePanelFails = false;
+    // Settings → Where the tools open → Floating window: straight to a window, the side panel not tried
+    const opens = sidePanelCalls.filter(([n]) => n === "open").length;
+    const w = await send({ action: "oirOpenPanel", mid: "131530", view: "window" }, { tab: { id: 98, windowId: 1 } });
+    checks.push(["panel: the floating window when chosen in Settings", w.ok && w.opened === true && windowsCreated === 2 && sidePanelCalls.filter(([n]) => n === "open").length === opens, JSON.stringify(w)]);
   }
 
   // one tool per programme: no review while the 🚀 setup works on the same MID (its list, shared in the worker)

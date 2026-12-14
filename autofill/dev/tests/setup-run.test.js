@@ -800,6 +800,22 @@ test('form: 🚀 reads everything from the record and only asks about saving (Mo
     approval: 'Manual Approval', validationDays: '30', assignedTc: 'Alex Mock-Person'}});
 });
 
+test('form: Settings → Where the tools open → Sidebar docks the box on the right, the record usable next to it', async () => {
+  const chrome = fakeChrome();
+  let changed;
+  chrome.storage.sync = {get: async () => ({tcaSettings: {setupView: 'sidebar'}})};
+  chrome.storage.onChanged = {addListener: l => { changed = l; }};
+  const window = await record(chrome);
+  await window.TCASetupForm.open();
+  const ui = formRoot(window);
+  assert.equal(ui.querySelector('.backdrop').hidden, false);
+  assert.ok(ui.querySelector('.backdrop').classList.contains('side'), 'docked as a sidebar');
+  assert.equal(ui.querySelector('.dialog').getAttribute('aria-modal'), 'false', 'the page is not blocked');
+  changed({tcaSettings: {newValue: {}}}, 'sync');   // back to the box on the settings page
+  assert.ok(!ui.querySelector('.backdrop').classList.contains('side'), 'the box in the middle again');
+  assert.equal(ui.querySelector('.dialog').getAttribute('aria-modal'), 'true');
+});
+
 test('form: Run and save starts the run with the record\'s values; Fill only starts it without saving', async () => {
   const chrome = fakeChrome();
   const window = await record(chrome, 'advanced');

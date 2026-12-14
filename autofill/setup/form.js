@@ -178,6 +178,9 @@
   .latam .tick { display: flex; gap: 6px; align-items: center; font-weight: 600; }
   .latam .cost { display: grid; gap: 3px; font-weight: 600; }
   .latam .cost input { font: inherit; font-weight: 400; padding: 5px 7px; border: 1px solid #c9c9c9; border-radius: 4px; }
+  /* Settings → Where the tools open → Sidebar: docked on the right, full height, the record usable next to it */
+  .backdrop.side { inset: 0 0 0 auto; width: 440px; max-width: 100vw; background: none; padding: 0; display: block; overflow: hidden; }
+  .backdrop.side .dialog { width: 100%; height: 100%; box-sizing: border-box; border-radius: 0; overflow-y: auto; align-content: start; border-left: 1px solid #c9c9c9; box-shadow: -4px 0 16px rgba(0,0,0,.18); }
   [hidden] { display: none !important; }
 </style>
 <div class="backdrop" hidden>
@@ -259,6 +262,17 @@
   <div class="track"><span class="peek" aria-hidden="true" hidden><img alt=""></span><img class="logo mini-logo" alt="" data-state="still"><div class="bar"><div class="fill mini-fill"></div></div></div>
 </div>`;
   const $ = sel => shadow.querySelector(sel);
+  // Where the box shows (Settings → Where the tools open): in the middle with the page greyed out (the
+  // default), or docked on the right as a sidebar ('sidebar'), with the record still usable.
+  function setView(settings) {
+    const side = !!settings && settings.setupView === 'sidebar';
+    $('.backdrop').classList.toggle('side', side);
+    $('.dialog').setAttribute('aria-modal', String(!side));
+  }
+  try {
+    chrome.storage.sync.get('tcaSettings').then(saved => setView(saved.tcaSettings), () => {});
+    chrome.storage.onChanged.addListener((changes, area) => { if (area === 'sync' && changes.tcaSettings) setView(changes.tcaSettings.newValue); });
+  } catch { /* no extension storage (tests) */ }
   let mid = '';
   let record = { values: null, missing: [], core: false, note: '' };
   let blocked = [];          // MID problems: nothing can run
@@ -886,5 +900,5 @@
   } catch { /* no extension messaging (tests) */ }
 
   (document.body || document.documentElement).appendChild(host);
-  globalThis.TCASetupForm = { open, start, progress, readRecord, openManual, retryFailed, summaryText: update => summaryText(update || {}) };
+  globalThis.TCASetupForm = { open, start, progress, setView, readRecord, openManual, retryFailed, summaryText: update => summaryText(update || {}) };
 })();

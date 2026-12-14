@@ -872,6 +872,39 @@ test('settings page: the menu style is saved as soon as it is picked, keeping th
   assert.match(window.document.getElementById('style-status').textContent, /floating button/);
 });
 
+test('settings: where the tools open is kept only when it is not the default', async () => {
+  const window = await open('native');
+  const S = window.TCASettings;
+  assert.deepEqual(plain(S.clean({setupView: 'sidebar', reviewView: 'window'})), {setupView: 'sidebar', reviewView: 'window'});
+  assert.deepEqual(plain(S.clean({setupView: 'box', reviewView: 'sidepanel'})), {});
+  assert.deepEqual(plain(S.clean({setupView: 'popup', reviewView: 'tab'})), {});
+});
+
+test('settings page: where the setup and the review open is saved as soon as it is picked, and kept by Save and Reset', async () => {
+  const chrome = withChrome({menuStyle: 'orb', fields: {'Server to server': {mode: 'skip'}}});
+  const window = await openOptions(chrome);
+  const radio = (name, value) => window.document.querySelector(`#shared input[name="${name}"][value="${value}"]`);
+  assert.equal(radio('setup-view', 'box').checked, true);
+  assert.equal(radio('review-view', 'sidepanel').checked, true);
+  radio('setup-view', 'sidebar').checked = true;
+  radio('setup-view', 'sidebar').dispatchEvent(new window.Event('change'));
+  await pause(30);
+  radio('review-view', 'window').checked = true;
+  radio('review-view', 'window').dispatchEvent(new window.Event('change'));
+  await pause(30);
+  assert.equal(chrome.store.tcaSettings.setupView, 'sidebar');
+  assert.equal(chrome.store.tcaSettings.reviewView, 'window');
+  assert.equal(chrome.store.tcaSettings.menuStyle, 'orb', 'the menu style is kept');
+  assert.deepEqual(plain(chrome.store.tcaSettings.fields), {'Server to server': {mode: 'skip'}});
+  assert.match(window.document.getElementById('view-status').textContent, /as a sidebar.*floating window/);
+  window.document.getElementById('save').click();
+  await pause(30);
+  window.document.getElementById('reset').click();
+  await pause(30);
+  assert.equal(chrome.store.tcaSettings.setupView, 'sidebar', 'Save and Reset keep it');
+  assert.equal(chrome.store.tcaSettings.reviewView, 'window');
+});
+
 test('menu style: with the floating button, Moonfill\'s own row of buttons is moved out of sight (still there for the menu), and back with the panel', async () => {
   const chrome = orbChrome();
   const window = await open('lightning', 'success', undefined, chrome);

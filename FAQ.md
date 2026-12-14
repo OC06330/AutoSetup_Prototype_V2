@@ -64,7 +64,7 @@ A copy loaded from a new folder also starts with fresh settings, so allow **Read
 
 ### Where are the settings?
 Click the extension's toolbar button, then **Settings**. There's one Settings page for all four tools:
-- **Shared:** menu style, reading client websites, date format.
+- **Shared:** menu style, where the setup and the review open, reading client websites, date format.
 - **Checklist Autofill:** what each checklist field is filled with.
 - **Internal Review:** region paths and review history.
 
@@ -163,7 +163,7 @@ If the review finds anything for a person to check (a fix that didn't stick, a v
 If everything passes, they're deleted straight away and nothing waits.
 
 ### Internal Review: the details aren't on the record. What now?
-Click **Enter the details by hand**, which opens every field at once. **Run Internal Review** is never greyed out: if something's missing, it says what.
+Click **Manually add information**, which opens every field at once and uses only what you type. **Run Internal Review** is never greyed out: if something's missing, it says what.
 
 ---
 

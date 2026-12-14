@@ -46,9 +46,15 @@
     return tr;
   }
 
-  const menuStyle = () => (document.querySelector('input[name="menu-style"]:checked') || {}).value || 'panel';
+  const picked = (name, fallback) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value || fallback;
+  const menuStyle = () => picked('menu-style', 'panel');
+  const setupView = () => picked('setup-view', 'box');
+  const reviewView = () => picked('review-view', 'sidepanel');
+  const check = (name, value) => { for (const radio of document.querySelectorAll(`input[name="${name}"]`)) radio.checked = radio.value === value; };
   function show(settings) {
-    for (const radio of document.querySelectorAll('input[name="menu-style"]')) radio.checked = radio.value === (settings.menuStyle || 'panel');
+    check('menu-style', settings.menuStyle || 'panel');
+    check('setup-view', settings.setupView || 'box');
+    check('review-view', settings.reviewView || 'sidepanel');
     $('date-format').value = settings.dateFormat || cfg.dateFormat;
     for (const tr of $('fields').children) {
       const o = (settings.fields || {})[tr.dataset.label];
@@ -62,6 +68,8 @@
   function read() {
     const out = { fields: {} };
     if (menuStyle() !== 'panel') out.menuStyle = menuStyle();
+    if (setupView() !== 'box') out.setupView = setupView();
+    if (reviewView() !== 'sidepanel') out.reviewView = reviewView();
     if ($('date-format').value !== cfg.dateFormat) out.dateFormat = $('date-format').value;
     for (const tr of $('fields').children) {
       const mode = tr.querySelector('.mode').value;
@@ -92,10 +100,10 @@
     }
   }
 
-  // only the checklist's fields: the shared menu style and date format stay as they are
+  // only the checklist's fields: the shared menu style, where the tools open and the date format stay as they are
   async function reset() {
     const kept = await S.load();
-    show({ menuStyle: kept.menuStyle, dateFormat: kept.dateFormat });
+    show({ menuStyle: kept.menuStyle, setupView: kept.setupView, reviewView: kept.reviewView, dateFormat: kept.dateFormat });
     await save();
   }
 
@@ -149,6 +157,17 @@
         $('style-status').textContent = menuStyle() === 'orb' ? 'Saved: the floating button is used.' : 'Saved: the panel is used.';
       } catch (error) {
         $('style-status').textContent = error.message;
+      }
+    });
+  }
+  // Where the setup and the review open: saved as soon as it's picked, like the menu style
+  for (const radio of document.querySelectorAll('input[name="setup-view"], input[name="review-view"]')) {
+    radio.addEventListener('change', async () => {
+      try {
+        await S.save({ ...(await S.load()), setupView: setupView(), reviewView: reviewView() });
+        $('view-status').textContent = `Saved: the setup opens ${setupView() === 'sidebar' ? 'as a sidebar' : 'as a box in the middle'}, the Internal Review ${reviewView() === 'window' ? 'in a floating window' : 'in the sidebar'}.`;
+      } catch (error) {
+        $('view-status').textContent = error.message;
       }
     });
   }

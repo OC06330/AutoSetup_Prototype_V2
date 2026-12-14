@@ -1287,13 +1287,14 @@ async function prune() {
 // its own, as before (one per record tab: clicking again brings it back to the front).
 const PANEL = "autofill/review/panel.html";
 const panels = {}; // record tab id -> panel window id (only for the window fallback)
-function openPanel(tab, mid) {
+function openPanel(tab, mid, view) {
   if (!tab || tab.id == null) return Promise.resolve({ ok: false, error: "no record tab" });
   const path = `${PANEL}?tab=${tab.id}${mid ? "&mid=" + encodeURIComponent(mid) : ""}`;
   // the panel starts reading the record only after this click (or its own Start IR button), never by itself
   chrome.storage.session.set({ oirPanelClick: { tabId: tab.id, at: Date.now() } }).catch(() => {});
   // sidePanel.open() only works in answer to the click: it is called before anything is awaited
-  if (chrome.sidePanel && chrome.sidePanel.open && tab.windowId != null) {
+  // Settings → Where the tools open → Floating window: the small window, without trying the side panel
+  if (view !== "window" && chrome.sidePanel && chrome.sidePanel.open && tab.windowId != null) {
     chrome.sidePanel.setOptions({ path, enabled: true }).catch(() => {});
     return chrome.sidePanel.open({ windowId: tab.windowId }).then(() => ({ ok: true, docked: true }), (e) => {
       L.warn("panel", "the side panel did not open, using a window instead:", e && e.message);
@@ -1321,7 +1322,7 @@ chrome.windows.onRemoved.addListener((wid) => { for (const k of Object.keys(pane
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.action !== "string") return;
   const handlers = {
-    oirOpenPanel: () => openPanel(sender.tab, String(msg.mid || "").replace(/\D/g, "")),
+    oirOpenPanel: () => openPanel(sender.tab, String(msg.mid || "").replace(/\D/g, ""), msg.view),
     oirStart: () => startRun(msg),
     oirRetrySf: async () => { await finishSalesforce(msg.runId); return { ok: true }; },
     oirResume: () => resumeRun(msg.runId, msg.choice),

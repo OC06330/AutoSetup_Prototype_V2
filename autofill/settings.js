@@ -32,6 +32,10 @@
     if (!settings || typeof settings !== 'object') return out;
     if (DATE_FORMATS.includes(settings.dateFormat)) out.dateFormat = settings.dateFormat;
     if (settings.menuStyle === 'orb') out.menuStyle = 'orb';   // 'panel' is the default, so it isn't stored
+    // Where the setup and the review open (defaults not stored): the setup's box in the middle of the page
+    // or docked on the right ('sidebar'); the review in Chrome's side panel or its own small window ('window').
+    if (settings.setupView === 'sidebar') out.setupView = 'sidebar';
+    if (settings.reviewView === 'window') out.reviewView = 'window';
     const fields = {};
     for (const [label, o] of Object.entries(settings.fields || {})) {
       if (!o || !MODES.includes(o.mode)) continue;

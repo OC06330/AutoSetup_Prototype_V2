@@ -11,7 +11,7 @@ const root = path.join(__dirname, "..", "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const REC = "a0CTr0000E880fGMQQ";
 
-function record(url) {
+function record(url, saved) {
   const dom = new JSDOM(`<html><body><div class="oneContent active">
     <a href="https://ui.awin.com/dashboard/awin/advertiser/131530">Awin</a>
     <div id="moonfillSalesforceSection"><button class="mf-ir">🔎 IR</button></div></div></body></html>`, { runScripts: "outside-only", url });
@@ -19,6 +19,7 @@ function record(url) {
   w.eval("HTMLElement.prototype.getClientRects = function(){return [1]};");
   const sent = [];
   w.chrome = { runtime: { sendMessage: async (m) => { sent.push(m); return { ok: true }; } } };
+  if (saved) w.chrome.storage = { sync: { get: async () => ({ tcaSettings: saved }) }, onChanged: { addListener: (l) => { w.storageChanged = l; } } };
   let moonfillClicked = 0;
   w.document.querySelector("button.mf-ir").addEventListener("click", () => { moonfillClicked++; }); // Moonfill's own handler
   w.eval(fs.readFileSync(path.join(review, "content/hook.js"), "utf8"));
@@ -29,8 +30,18 @@ function record(url) {
 test("IR hook: 🔎 IR on an Implementation record opens the review panel, with the record's MID", () => {
   const p = record(`https://awin.lightning.force.com/lightning/r/TSE__c/${REC}/view`);
   p.click();
-  assert.deepEqual(p.sent, [{ action: "oirOpenPanel", mid: "131530" }]);
+  assert.deepEqual(p.sent, [{ action: "oirOpenPanel", mid: "131530", view: "sidepanel" }]);
   assert.equal(p.moonfill(), 0, "Moonfill's own click (the tab group) is not run");
+});
+
+test("IR hook: with Settings → Where the tools open → Floating window, the click asks for the window", async () => {
+  const p = record(`https://awin.lightning.force.com/lightning/r/TSE__c/${REC}/view`, { reviewView: "window" });
+  await sleep(0);
+  p.click();
+  assert.deepEqual(p.sent, [{ action: "oirOpenPanel", mid: "131530", view: "window" }]);
+  p.w.storageChanged({ tcaSettings: { newValue: {} } }, "sync"); // changed back on the settings page
+  p.click();
+  assert.equal(p.sent[1].view, "sidepanel");
 });
 
 test("IR hook: shift-click, and the Case page's IR button, keep Moonfill's tab group", () => {
@@ -325,7 +336,7 @@ test("IR hook: open() starts the review without Moonfill's button (the floating 
   let p = record(`https://awin.lightning.force.com/lightning/r/TSE__c/${REC}/view`);
   p.w.document.getElementById("moonfillSalesforceSection").remove();
   assert.equal(p.w.OIRHook.open(), true);
-  assert.deepEqual(p.sent, [{ action: "oirOpenPanel", mid: "131530" }]);
+  assert.deepEqual(p.sent, [{ action: "oirOpenPanel", mid: "131530", view: "sidepanel" }]);
   p = record("https://awin.lightning.force.com/lightning/r/Case/5003X00002abcdeQAA/view");
   assert.equal(p.w.OIRHook.open(), false, "not on a Case page");
   assert.deepEqual(p.sent, []);
