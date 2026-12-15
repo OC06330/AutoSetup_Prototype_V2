@@ -178,7 +178,9 @@
   .latam .tick { display: flex; gap: 6px; align-items: center; font-weight: 600; }
   .latam .cost { display: grid; gap: 3px; font-weight: 600; }
   .latam .cost input { font: inherit; font-weight: 400; padding: 5px 7px; border: 1px solid #c9c9c9; border-radius: 4px; }
-  /* Settings → Where the tools open → Sidebar: docked on the right, full height, the record usable next to it */
+  /* Settings → Where the tools open → Sidebar: shown in Chrome's side panel (setup/panel.html), so not here */
+  .backdrop.remote { display: none !important; }
+  /* The sidebar's fallback when Chrome won't open its side panel: docked on the right of the record */
   .backdrop.side { inset: 0 0 0 auto; width: 440px; max-width: 100vw; background: none; padding: 0; display: block; overflow: hidden; }
   .backdrop.side .dialog { width: 100%; height: 100%; box-sizing: border-box; border-radius: 0; overflow-y: auto; align-content: start; border-left: 1px solid #c9c9c9; box-shadow: -4px 0 16px rgba(0,0,0,.18); }
   [hidden] { display: none !important; }
@@ -263,11 +265,25 @@
 </div>`;
   const $ = sel => shadow.querySelector(sel);
   // Where the box shows (Settings → Where the tools open): in the middle with the page greyed out (the
-  // default), or docked on the right as a sidebar ('sidebar'), with the record still usable.
-  function setView(settings) {
-    const side = !!settings && settings.setupView === 'sidebar';
-    $('.backdrop').classList.toggle('side', side);
-    $('.dialog').setAttribute('aria-modal', String(!side));
+  // default), or as a sidebar ('sidebar'): in Chrome's side panel, as the Internal Review is, or docked
+  // on the right of the record if Chrome won't open it.
+  let panelWanted = false;
+  function setView(settings) { panelWanted = !!settings && settings.setupView === 'sidebar'; }
+  // Called straight from the 🚀 click (or the small box), before anything is awaited: Chrome opens its
+  // side panel only in answer to a click.
+  function usePanel() {
+    const backdrop = $('.backdrop');
+    backdrop.classList.remove('side', 'remote');
+    $('.dialog').setAttribute('aria-modal', String(!panelWanted));
+    if (!panelWanted) return;
+    backdrop.classList.add('remote');
+    let asked;
+    try { asked = chrome.runtime.sendMessage({ action: 'tcaSetupPanel' }); } catch (error) { asked = Promise.reject(error); }
+    Promise.resolve(asked).then(answer => answer && answer.ok, () => false).then(docked => {
+      if (docked || !backdrop.classList.contains('remote')) return;
+      backdrop.classList.remove('remote');   // no side panel: docked on the right of the record instead
+      backdrop.classList.add('side');
+    });
   }
   try {
     chrome.storage.sync.get('tcaSettings').then(saved => setView(saved.tcaSettings), () => {});
@@ -314,6 +330,7 @@
   }
 
   async function open() {
+    usePanel();
     mid = readMid();
     record = readRecord();
     blocked = !mid ? ['No MID found on this record.'] : notCreatedYet(mid) ? ['This advertiser hasn\'t been created in Awin yet (the MID is 0). Create it first, then run the setup.'] : [];
@@ -813,10 +830,13 @@
   const statusLine = r => (r.status === 'changed' ? `${r.value} (was ${r.was})` : r.status === 'kept' ? `${r.value}, left as it was` : `not changed (${short(r.message)})`);
 
   // The results as text (page, status, message, structure report), to paste to whoever maintains it.
-  $('.copy').addEventListener('click', async () => {
-    const text = [`MID ${mid.replace(/\d{4,}/g, '#')} setup`, ...[...shadow.querySelectorAll('li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()), $('.current').textContent, $('.sv').textContent, $('.status').textContent, $('.chatter').textContent].filter(Boolean).join('\n');
-    try { await navigator.clipboard.writeText(text); $('.copy').textContent = 'Copied'; } catch { $('.copy').textContent = 'Copy failed'; }
+  const resultsText = () => [`MID ${mid.replace(/\d{4,}/g, '#')} setup`, ...[...shadow.querySelectorAll('li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()), $('.current').textContent, $('.sv').textContent, $('.status').textContent, $('.chatter').textContent].filter(Boolean).join('\n');
+  function copied(ok) {
+    $('.copy').textContent = ok ? 'Copied' : 'Copy failed';
     setTimeout(() => { $('.copy').textContent = 'Copy results'; }, 2000);
+  }
+  $('.copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(resultsText()); copied(true); } catch { copied(false); }
   });
 
   // ---------- the details entered by hand (when the record is missing some) ----------
@@ -866,7 +886,7 @@
   const close = () => { $('.backdrop').hidden = true; };
   // Hide during a run (or Close with results still worth seeing) leaves the small box on screen.
   const hide = () => { close(); if (running) showMini(); };
-  mini().addEventListener('click', () => { hideMini(); $('.backdrop').hidden = false; });
+  mini().addEventListener('click', () => { hideMini(); usePanel(); $('.backdrop').hidden = false; });
   $('.dismiss').addEventListener('click', event => { event.stopPropagation(); hideMini(); });
   $('.mini-stop').addEventListener('click', event => { event.stopPropagation(); cancelRun(); });
   $('.run').addEventListener('click', () => start(true));
@@ -899,6 +919,62 @@
     });
   } catch { /* no extension messaging (tests) */ }
 
+  // ---------- the box in Chrome's side panel ----------
+  // setup/panel.html connects to this tab (port "tcaSetupPanel"). It gets a copy of the box (its markup and
+  // the fields' values) each time the box changes, and sends back what the TC does there: a click, a
+  // field typed in or ticked, Escape, Copy results. Everything else stays here, so a run, its retry and
+  // its Chatter summary carry on if the panel is closed: then the small box shows on the record, and
+  // clicking it brings the panel back.
+  let port = null;
+  let sendTimer = null;
+  const parts = () => [...$('.dialog').querySelectorAll('*')];
+  const isField = el => el.matches('input, select, textarea');
+  function snapshot() {
+    return {
+      open: !$('.backdrop').hidden,
+      html: shadow.querySelector('style').outerHTML + $('.dialog').outerHTML,
+      values: parts().map(el => (!isField(el) ? null : el.type === 'checkbox' ? { checked: el.checked } : { value: el.value }))
+    };
+  }
+  function sendView() {
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(() => { if (port) try { port.postMessage(snapshot()); } catch { port = null; } }, 30);
+  }
+  new MutationObserver(() => { if (port) sendView(); }).observe(shadow, { subtree: true, childList: true, attributes: true, characterData: true });
+  function fromPanel(message) {
+    if (!message) return;
+    if (message.type === 'escape') hide();
+    else if (message.type === 'copy') { port && port.postMessage({ copy: resultsText() }); copied(true); }
+    else {
+      const el = parts()[message.index];
+      if (!el) return;
+      if (message.type === 'click') { if (!el.disabled) el.click(); }
+      else if (message.type === 'input' && isField(el)) {
+        if ('checked' in message) el.checked = !!message.checked; else el.value = String(message.value);
+        el.dispatchEvent(new Event(message.event === 'change' ? 'change' : 'input', { bubbles: true }));
+      }
+    }
+    sendView();
+  }
+  try {
+    chrome.runtime.onConnect.addListener(p => {
+      if (!p || p.name !== 'tcaSetupPanel') return;
+      port = p;
+      p.onMessage.addListener(fromPanel);
+      // The panel closed (or now shows another tab's setup, or the Internal Review): the box goes to the
+      // small box on the record if a run is going, else it closes. A moment's wait, as a panel that
+      // reloads connects again.
+      p.onDisconnect.addListener(() => {
+        if (port === p) port = null;
+        setTimeout(() => {
+          if (port || !$('.backdrop').classList.contains('remote') || $('.backdrop').hidden) return;
+          hide();
+        }, 600);
+      });
+      sendView();
+    });
+  } catch { /* no extension messaging (tests) */ }
+
   (document.body || document.documentElement).appendChild(host);
-  globalThis.TCASetupForm = { open, start, progress, setView, readRecord, openManual, retryFailed, summaryText: update => summaryText(update || {}) };
+  globalThis.TCASetupForm = { open, start, progress, setView, snapshot, fromPanel, readRecord, openManual, retryFailed, summaryText: update => summaryText(update || {}) };
 })();

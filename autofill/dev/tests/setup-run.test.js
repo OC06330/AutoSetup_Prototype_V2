@@ -589,7 +589,7 @@ function runner(answers) {
   vm.runInContext(read('setup/background.js'), context);
   Object.assign(context.TCASetupRunner.T, {settle: 1, reloadStart: 5, answer: 50, retryWait: 1, reloadDelay: 1, signinWaits: 4});
   const start = (message, tab = 7) => new Promise(resolve => { for (const l of listeners) l(message, {tab: {id: tab}}, resolve); });
-  return {context, sent, created, start};
+  return {context, sent, created, start, listeners};
 }
 
 test('runner: opens the 10 pages, does them one at a time, retries pre-join, carries on after a failure', async () => {
@@ -800,20 +800,159 @@ test('form: 🚀 reads everything from the record and only asks about saving (Mo
     approval: 'Manual Approval', validationDays: '30', assignedTc: 'Alex Mock-Person'}});
 });
 
-test('form: Settings → Where the tools open → Sidebar docks the box on the right, the record usable next to it', async () => {
+// Settings → Where the tools open → Sidebar: the box shows in Chrome's side panel (setup/panel.html) and
+// keeps running in the record tab. The two talk through a port.
+function sidebarChrome(panel = {ok: true}) {
   const chrome = fakeChrome();
-  let changed;
+  const send = chrome.runtime.sendMessage;
+  chrome.runtime.sendMessage = m => (m.action === 'tcaSetupPanel' ? (chrome.messages.push(m), Promise.resolve(panel)) : send(m));
+  chrome.runtime.onConnect = {addListener: l => { chrome.connect = l; }};
   chrome.storage.sync = {get: async () => ({tcaSettings: {setupView: 'sidebar'}})};
-  chrome.storage.onChanged = {addListener: l => { changed = l; }};
+  chrome.storage.onChanged = {addListener: l => { chrome.changed = l; }};
+  return chrome;
+}
+function portPair(name = 'tcaSetupPanel') {
+  const make = () => {
+    const p = {name, heard: [], gone: [], onMessage: {addListener: l => p.heard.push(l)}, onDisconnect: {addListener: l => p.gone.push(l)},
+      postMessage: m => setTimeout(() => p.other.heard.forEach(l => l(plain(m)))), disconnect: () => p.other.gone.forEach(l => l())};
+    return p;
+  };
+  const a = make(), b = make();
+  a.other = b; b.other = a;
+  return [a, b];
+}
+async function setupPanel(recordChrome) {
+  const opened = [];
+  const path = 'setup/panel.html';
+  const dom = await JSDOM.fromFile(fileURLToPath(new URL(path, root)), {
+    url: new URL(`${path}?tab=7`, root).href, runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,
+    beforeParse(w) {
+      w.chrome = {runtime: {}, tabs: {
+        connect: (tabId, o) => { const [mine, theirs] = portPair(o.name); recordChrome.connect(theirs); w.port = mine; return mine; },
+        create: o => { opened.push(o.url); return Promise.resolve({}); }
+      }};
+      w.shut = w.close.bind(w);   // the real close, for the end of the test
+      w.close = () => { w.closed = true; };
+    }
+  });
+  await new Promise(resolve => dom.window.addEventListener('load', resolve));
+  await tick(100);
+  return {window: dom.window, ui: dom.window.document.getElementById('host').shadowRoot, opened};
+}
+
+test('form: with Sidebar, 🚀 asks for Chrome\'s side panel and keeps the box off the record page', async () => {
+  const chrome = sidebarChrome();
   const window = await record(chrome);
-  await window.TCASetupForm.open();
+  await tick();
+  window.document.querySelector('button.mf-impl').click();
+  await tick(30);
   const ui = formRoot(window);
-  assert.equal(ui.querySelector('.backdrop').hidden, false);
-  assert.ok(ui.querySelector('.backdrop').classList.contains('side'), 'docked as a sidebar');
-  assert.equal(ui.querySelector('.dialog').getAttribute('aria-modal'), 'false', 'the page is not blocked');
-  changed({tcaSettings: {newValue: {}}}, 'sync');   // back to the box on the settings page
-  assert.ok(!ui.querySelector('.backdrop').classList.contains('side'), 'the box in the middle again');
+  assert.ok(chrome.messages.some(m => m.action === 'tcaSetupPanel'), 'the side panel was asked for');
+  assert.ok(ui.querySelector('.backdrop').classList.contains('remote'), 'not shown on the page');
+  assert.equal(ui.querySelector('.dialog').getAttribute('aria-modal'), 'false');
+  chrome.changed({tcaSettings: {newValue: {}}}, 'sync');   // back to the box on the settings page
+  await window.TCASetupForm.open();
+  assert.ok(!ui.querySelector('.backdrop').classList.contains('remote'), 'the box in the middle again');
   assert.equal(ui.querySelector('.dialog').getAttribute('aria-modal'), 'true');
+  window.close();
+});
+
+test('form: with Sidebar, if Chrome won\'t open its side panel, the box docks on the right of the record', async () => {
+  const chrome = sidebarChrome({ok: false, error: 'may only be called in response to a user gesture'});
+  const window = await record(chrome);
+  await tick();
+  await window.TCASetupForm.open();
+  await tick(30);
+  const backdrop = formRoot(window).querySelector('.backdrop');
+  assert.ok(!backdrop.classList.contains('remote'));
+  assert.ok(backdrop.classList.contains('side'), 'docked on the right instead');
+  assert.equal(backdrop.hidden, false);
+  window.close();
+});
+
+test('side panel: shows the record tab\'s box, passes typing and clicks back, and Run starts the setup', async () => {
+  const chrome = sidebarChrome();
+  const window = await record(chrome);
+  await tick();
+  await window.TCASetupForm.open();
+  const panel = await setupPanel(chrome);
+  const ui = panel.ui;
+  assert.equal(ui.querySelector('.dialog header').textContent, '🚀 New Implementation setup');
+  assert.equal(ui.querySelector('.mid').textContent, 'MID 123456 · Access');
+  assert.equal(ui.querySelector('.session-text').textContent, 'Signed in to Awin ✓');
+  // Enter the details by hand: the form opens in the panel; what's typed there reaches the record tab
+  ui.querySelector('.manual-open').click();
+  await tick(100);
+  assert.equal(ui.querySelector('form.manual').hidden, false);
+  const site = ui.querySelector('input[name="websiteUrl"]');
+  assert.equal(site.value, 'https://shop.example.com/', 'filled in from the record');
+  site.value = 'https://other.example.com/';
+  site.dispatchEvent(new panel.window.Event('input', {bubbles: true}));
+  await tick(100);
+  assert.equal(formRoot(window).querySelector('input[name="websiteUrl"]').value, 'https://other.example.com/');
+  ui.querySelector('.back').click();
+  await tick(100);
+  // Open Awin is opened from the panel itself (it needs the click)
+  ui.querySelector('.signin').click();
+  assert.deepEqual(panel.opened, ['https://ui.awin.com/']);
+  ui.querySelector('.run').click();
+  await tick(150);
+  const run = chrome.messages.find(m => m.action === 'tcaSetupRun');
+  assert.ok(run, 'the run started from the panel');
+  assert.equal(run.values.websiteUrl, 'https://shop.example.com/');
+  assert.equal(ui.querySelector('.progress').hidden, false, 'the panel shows the progress');
+  chrome.listener({action: 'tcaSetupProgress', index: 0, status: 'saved'});
+  await tick(100);
+  assert.equal(ui.querySelector('li[data-index="0"]').dataset.status, 'saved');
+  assert.equal(ui.querySelector('.count').textContent, '1 / 10');
+  panel.window.shut();
+  window.close();
+});
+
+test('side panel: closing it during a run leaves the small box on the record; Hide in the panel closes it', async () => {
+  const chrome = sidebarChrome();
+  const window = await record(chrome);
+  await tick();
+  await window.TCASetupForm.open();
+  let panel = await setupPanel(chrome);
+  const first = panel.window;
+  panel.ui.querySelector('.run').click();
+  await tick(150);
+  const page = formRoot(window);
+  panel.window.port.disconnect();   // the TC closes Chrome's side panel
+  await tick(700);
+  assert.equal(page.querySelector('.backdrop').hidden, true);
+  assert.equal(page.querySelector('.mini').hidden, false, 'the run goes on, shown in the small box');
+  page.querySelector('.mini').click();   // brings the panel back
+  assert.equal(chrome.messages.filter(m => m.action === 'tcaSetupPanel').length, 2);
+  panel = await setupPanel(chrome);
+  assert.equal(panel.ui.querySelector('.progress').hidden, false);
+  panel.ui.querySelector('.close').click();   // Hide
+  await tick(150);
+  assert.equal(panel.window.closed, true, 'the side panel closes');
+  assert.equal(page.querySelector('.mini').hidden, false);
+  first.shut();
+  panel.window.shut();
+  window.close();
+});
+
+test('background: tcaSetupPanel opens Chrome\'s side panel on this record tab\'s setup (or says it couldn\'t)', async () => {
+  const {context, listeners} = runner(() => ({}));
+  const calls = [];
+  let refuse = false;
+  context.chrome.sidePanel = {
+    setOptions: async o => { calls.push(['setOptions', o]); },
+    open: o => { calls.push(['open', o]); return refuse ? Promise.reject(new Error('may only be called in response to a user gesture')) : Promise.resolve(); }
+  };
+  const ask = tab => new Promise(resolve => { for (const l of listeners) l({action: 'tcaSetupPanel'}, {tab}, resolve); });
+  assert.deepEqual(plain(await ask({id: 7, windowId: 3})), {ok: true});
+  assert.deepEqual(plain(calls), [['setOptions', {path: 'autofill/setup/panel.html?tab=7', enabled: true}], ['open', {windowId: 3}]]);
+  refuse = true;
+  const no = await ask({id: 7, windowId: 3});
+  assert.equal(no.ok, false);
+  assert.match(no.error, /user gesture/);
+  delete context.chrome.sidePanel;
+  assert.equal((await ask({id: 7, windowId: 3})).ok, false, 'no side panel in this browser');
 });
 
 test('form: Run and save starts the run with the record\'s values; Fill only starts it without saving', async () => {

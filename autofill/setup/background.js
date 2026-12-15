@@ -451,5 +451,19 @@
     return true;
   });
 
+  // Settings → Where the tools open → Sidebar: the setup box in Chrome's side panel (setup/panel.html), as
+  // the Internal Review does. The box still runs in the record tab (its state, the record's fields, the
+  // summary): the panel shows it and passes the TC's clicks back (a port, see form.js). sidePanel.open()
+  // only works in answer to the 🚀 click, so nothing is awaited first. { ok: false }: the box shows on
+  // the page instead.
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || message.action !== 'tcaSetupPanel') return undefined;
+    const tab = sender && sender.tab;
+    if (!tab || tab.windowId == null || !chrome.sidePanel || !chrome.sidePanel.open) { sendResponse({ ok: false, error: 'no side panel' }); return undefined; }
+    chrome.sidePanel.setOptions({ path: `autofill/setup/panel.html?tab=${tab.id}`, enabled: true }).catch(() => {});
+    chrome.sidePanel.open({ windowId: tab.windowId }).then(() => sendResponse({ ok: true }), error => sendResponse({ ok: false, error: String(error.message || error) }));
+    return true;
+  });
+
   globalThis.TCASetupRunner = { run, PAGES, T, RELOAD_FIRST, setEditorInPage, checkSession, onSignInPage, lastRuns, busy };   // for tests
 })();

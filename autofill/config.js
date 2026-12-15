@@ -91,6 +91,8 @@ globalThis.TCA_CONFIG = {
   latam: {
     offers: ['Accelerate', 'Advanced'],
     countryLabel: 'Country of the program',
+    // Everything from Mexico downwards: Mexico, Central America and South America (the user, 2026-12-15).
+    // The Caribbean isn't included.
     countries: ['Mexico', 'Guatemala', 'Belize', 'El Salvador', 'Honduras', 'Nicaragua', 'Costa Rica', 'Panama',
       'Colombia', 'Venezuela', 'Ecuador', 'Peru', 'Bolivia', 'Brazil', 'Brasil', 'Paraguay', 'Chile', 'Argentina',
       'Uruguay', 'Guyana', 'Suriname', 'French Guiana'],

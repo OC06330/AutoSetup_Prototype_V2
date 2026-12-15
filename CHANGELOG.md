@@ -2,6 +2,13 @@
 
 What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
 
+**The setup in the browser's sidebar (3.0.26, 15 December 2026)**
+- **Settings → Where the tools open → 🚀 AutoSetup → Sidebar** now opens the setup in the browser's own sidebar (Chrome's side panel), the same way the Internal Review opens. Before, it was a box docked on the right of the record page.
+- The setup still runs from the record tab. If you close the sidebar during a run, the run carries on: its progress shows in the small box on the record, and clicking that box brings the sidebar back. The Chatter summary and Implementation Status work as before.
+- The sidebar shows one tool at a time: opening the Internal Review there replaces the setup (the setup's run carries on, in the small box), and the other way round.
+- If the browser won't open its sidebar, the setup box docks on the right of the record instead.
+- **LATAM countries:** everything from Mexico downwards (Mexico, Central America and South America), as the setup already had. The Caribbean isn't included.
+
 **Choose where the setup and the review open; Internal Review v0.2.24 (3.0.25, 14 December 2026)**
 - **Settings → Where the tools open** (in Shared, under Menu style). Each tool has its own choice, saved as soon as you pick it:
   - **🚀 AutoSetup:** **Box in the middle** (as before, with the page greyed out) or **Sidebar**, docked on the right of the record at full height, so the record stays usable next to it.

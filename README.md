@@ -96,7 +96,7 @@ These are in the **📋 Checklist Autofill** block of the Settings page, with **
 
 | Block | Settings |
 |---|---|
-| **Shared** | **Menu style** (panel or floating button); **Where the tools open** (the 🚀 setup as a box in the middle or a sidebar on the right; the 🔎 Internal Review in the browser's sidebar or a floating window); **Reading client websites** (one permission, used by the checklist's platform detection, the setup's Shopify address and Access query string, and the review's platform check); **Date format in Salesforce** (DD/MM/YYYY or MM/DD/YYYY, for the checklist's and the review's dates) |
+| **Shared** | **Menu style** (panel or floating button); **Where the tools open** (the 🚀 setup as a box in the middle or in the browser's sidebar; the 🔎 Internal Review in the browser's sidebar or a floating window); **Reading client websites** (one permission, used by the checklist's platform detection, the setup's Shopify address and Access query string, and the review's platform check); **Date format in Salesforce** (DD/MM/YYYY or MM/DD/YYYY, for the checklist's and the review's dates) |
 | **🌙 Moonfill** | none of its own (scans and their history are in the toolbar icon) |
 | **📋 Checklist Autofill** | what each of the 45 checklist fields is filled with |
 | **🚀 AutoSetup** | none of its own (it uses Reading client websites and Where the tools open) |
@@ -106,7 +106,7 @@ Settings are yours alone. They follow your Edge or Chrome profile and take effec
 
 ### New Implementation setup
 
-Clicking **🚀 New Implementation** on a record sets up the programme in Awin. Its box opens in the middle of the page, or as a sidebar on the right if you choose that in **Settings → Where the tools open**. Everything comes from the record:
+Clicking **🚀 New Implementation** on a record sets up the programme in Awin. Its box opens in the middle of the page, or in the browser's sidebar (Chrome's side panel, as the Internal Review does) if you choose that in **Settings → Where the tools open**. In the sidebar, closing it doesn't stop a run: the small box on the record shows the progress, and clicking it brings the sidebar back. Everything comes from the record:
 
 | Setup value | Taken from |
 |---|---|
@@ -133,7 +133,7 @@ You're asked only whether to save: **Run and save**, **Fill only** or **Cancel**
 | Advertiser settings | Manual Approval, Validation Period Days |
 | Pre-join publishers | Publishers 45628 and 111, retried up to 5 times if the page shows an error |
 
-**LATAM programmes (Accelerate and Advanced only).** The setup box has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America (Mexico, Central or South America; mainland only for now) and the Platform Offer is **Accelerate** or **Advanced**. You can change it before starting. An **Access** programme is always set up as usual, wherever it is: the box shows no tickbox for it, only a line saying why. When it's ticked, the setup does three extra things:
+**LATAM programmes (Accelerate and Advanced only).** The setup box has a **LATAM programme** tickbox. It's ticked by itself when the record's **Country of the program** is in Latin America (everything from Mexico downwards: Mexico, Central America and South America; not the Caribbean) and the Platform Offer is **Accelerate** or **Advanced**. You can change it before starting. An **Access** programme is always set up as usual, wherever it is: the box shows no tickbox for it, only a line saying why. When it's ticked, the setup does three extra things:
 
 | Page | LATAM only |
 |---|---|
@@ -159,7 +159,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.25 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.26 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -328,6 +328,13 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**The setup in the browser's sidebar (3.0.26, 15 December 2026)**
+- **Settings → Where the tools open → 🚀 AutoSetup → Sidebar** now opens the setup in the browser's own sidebar (Chrome's side panel), the same way the Internal Review opens. Before, it was a box docked on the right of the record page.
+- The setup still runs from the record tab. If you close the sidebar during a run, the run carries on: its progress shows in the small box on the record, and clicking that box brings the sidebar back. The Chatter summary and Implementation Status work as before.
+- The sidebar shows one tool at a time: opening the Internal Review there replaces the setup (the setup's run carries on, in the small box), and the other way round.
+- If the browser won't open its sidebar, the setup box docks on the right of the record instead.
+- **LATAM countries:** everything from Mexico downwards (Mexico, Central America and South America), as the setup already had. The Caribbean isn't included.
 
 **Choose where the setup and the review open; Internal Review v0.2.24 (3.0.25, 14 December 2026)**
 - **Settings → Where the tools open** (in Shared, under Menu style). Each tool has its own choice, saved as soon as you pick it:
