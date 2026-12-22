@@ -159,7 +159,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.26 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.27 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -328,6 +328,11 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**The setup's sidebar looks like the Internal Review's (3.0.27, 22 December 2026)**
+- With **Settings → Where the tools open → 🚀 AutoSetup → Sidebar**, the setup in the browser's sidebar now has the Internal Review panel's look: a blue header with **🚀 New Implementation**, the version and a **Settings** link, a light grey background, and the setup as a white card. Before, it was a plain white page.
+- When nothing is open, or the record tab was closed, the sidebar shows a small card with the UI AutoSetup mascot and what to do, instead of unstyled text.
+- What the setup does, and how it runs, hasn't changed.
 
 **The setup in the browser's sidebar (3.0.26, 15 December 2026)**
 - **Settings → Where the tools open → 🚀 AutoSetup → Sidebar** now opens the setup in the browser's own sidebar (Chrome's side panel), the same way the Internal Review opens. Before, it was a box docked on the right of the record page.

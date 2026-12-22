@@ -827,7 +827,7 @@ async function setupPanel(recordChrome) {
   const dom = await JSDOM.fromFile(fileURLToPath(new URL(path, root)), {
     url: new URL(`${path}?tab=7`, root).href, runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,
     beforeParse(w) {
-      w.chrome = {runtime: {}, tabs: {
+      w.chrome = {runtime: {getManifest: () => ({version: '9.9.9'}), getURL: p => `chrome-extension://test/${p}`}, tabs: {
         connect: (tabId, o) => { const [mine, theirs] = portPair(o.name); recordChrome.connect(theirs); w.port = mine; return mine; },
         create: o => { opened.push(o.url); return Promise.resolve({}); }
       }};
@@ -878,6 +878,12 @@ test('side panel: shows the record tab\'s box, passes typing and clicks back, an
   const panel = await setupPanel(chrome);
   const ui = panel.ui;
   assert.equal(ui.querySelector('.dialog header').textContent, '🚀 New Implementation setup');
+  // In the Internal Review panel's look: its own header with the version and Settings, the box as a card
+  const page = panel.window.document;
+  assert.match(page.querySelector('header h1').textContent, /🚀 New Implementation v9\.9\.9/);
+  page.getElementById('opts').click();
+  assert.equal(panel.opened.pop(), 'chrome-extension://test/autofill/options.html#setup');
+  assert.ok(ui.querySelector('style').textContent.includes('.dialog > header { display: none; }'), 'the box\'s own title is left to the header');
   assert.equal(ui.querySelector('.mid').textContent, 'MID 123456 · Access');
   assert.equal(ui.querySelector('.session-text').textContent, 'Signed in to Awin ✓');
   // Enter the details by hand: the form opens in the panel; what's typed there reaches the record tab

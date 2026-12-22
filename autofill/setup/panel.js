@@ -5,20 +5,32 @@
 (function () {
   const tabId = Number(new URLSearchParams(location.search).get('tab'));
   const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
-  // The box fills the panel: no shadow, no rounded corners, no fixed width
+  // The box as a card, as in the Internal Review's panel: full width, a light shadow, and no title of
+  // its own (the panel's header has it). The idle text is styled here too, as it sits in the shadow.
   const fit = document.createElement('style');
-  fit.textContent = '.dialog { width: auto !important; max-width: none !important; box-shadow: none !important; border-radius: 0 !important; }';
+  fit.textContent = `
+    .dialog, .idle { width: auto !important; max-width: none !important; box-sizing: border-box; background: #fff; border-radius: 8px !important;
+      box-shadow: 0 1px 4px rgba(0,0,0,.15) !important; padding: 12px 14px !important; }
+    .dialog > header { display: none; }
+    .idle { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #5c5c5c; display: flex; gap: 12px; align-items: center; }
+    .idle img { width: 40px; height: 40px; flex: none; border-radius: 10px; }
+    .idle strong { display: block; color: #181818; font-size: 14px; margin-bottom: 2px; }`;
   const view = document.createElement('div');
   shadow.append(fit, view);
   let port = null;
   let wasOpen = false;
 
-  function idle(text) {
+  const manifest = chrome.runtime.getManifest ? chrome.runtime.getManifest() : null;
+  if (manifest) document.getElementById('v').textContent = `v${manifest.version}`;
+  document.getElementById('opts').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('autofill/options.html#setup') }));
+
+  function idle(title, text = '') {
     view.textContent = '';
     const box = document.createElement('div');
     box.className = 'idle';
-    box.innerHTML = '<strong>🚀 New Implementation setup</strong><br>';
-    box.append(text);
+    box.innerHTML = '<img src="../../assets/autosetup128.png" alt=""><div><strong></strong></div>';
+    box.querySelector('strong').textContent = title;
+    box.lastChild.append(text);
     view.append(box);
   }
 
@@ -41,7 +53,7 @@
   function render(state) {
     if (!state.open) {
       if (wasOpen) { wasOpen = false; window.close(); }   // closed on the record (Cancel, Close, Hide)
-      idle('Nothing open. Click 🚀 New Implementation on an Implementation record to start a setup.');
+      idle('Nothing open', 'Click 🚀 New Implementation on an Implementation record to start a setup.');
       return;
     }
     wasOpen = true;
@@ -76,7 +88,7 @@
   view.addEventListener('submit', event => event.preventDefault());
   view.addEventListener('keydown', event => { if (event.key === 'Escape') send({ type: 'escape' }); });
 
-  if (!tabId) { idle('Click 🚀 New Implementation on an Implementation record to start a setup.'); return; }
+  if (!tabId) { idle('Nothing open', 'Click 🚀 New Implementation on an Implementation record to start a setup.'); return; }
   idle('Opening the setup…');
   port = chrome.tabs.connect(tabId, { name: 'tcaSetupPanel', frameId: 0 });
   port.onMessage.addListener(message => {
@@ -86,7 +98,7 @@
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
     wasOpen = false;
-    idle('The record tab was closed or reloaded. Click 🚀 New Implementation on the record to open the setup again.');
+    idle('The record tab was closed or reloaded', 'Click 🚀 New Implementation on the record to open the setup again.');
   });
   globalThis.TCASetupPanel = { render, morph };   // for tests
 })();

@@ -2,6 +2,11 @@
 
 What changed in each version of the UI AutoSetup prototype, newest first. The README's **What's new** section has the same entries.
 
+**The setup's sidebar looks like the Internal Review's (3.0.27, 22 December 2026)**
+- With **Settings → Where the tools open → 🚀 AutoSetup → Sidebar**, the setup in the browser's sidebar now has the Internal Review panel's look: a blue header with **🚀 New Implementation**, the version and a **Settings** link, a light grey background, and the setup as a white card. Before, it was a plain white page.
+- When nothing is open, or the record tab was closed, the sidebar shows a small card with the UI AutoSetup mascot and what to do, instead of unstyled text.
+- What the setup does, and how it runs, hasn't changed.
+
 **The setup in the browser's sidebar (3.0.26, 15 December 2026)**
 - **Settings → Where the tools open → 🚀 AutoSetup → Sidebar** now opens the setup in the browser's own sidebar (Chrome's side panel), the same way the Internal Review opens. Before, it was a box docked on the right of the record page.
 - The setup still runs from the record tab. If you close the sidebar during a run, the run carries on: its progress shows in the small box on the record, and clicking that box brings the sidebar back. The Chatter summary and Implementation Status work as before.
