@@ -5,32 +5,34 @@
 (function () {
   const tabId = Number(new URLSearchParams(location.search).get('tab'));
   const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
-  // The box as a card, as in the Internal Review's panel: full width, a light shadow, and no title of
-  // its own (the panel's header has it). The idle text is styled here too, as it sits in the shadow.
+  // The box as it looks on the record (its own style comes with each copy), only as wide as the panel,
+  // with a softer shadow. The panel is narrower than the box, so the buttons share each row's width,
+  // and "Just open the tabs" gets a row of its own. The idle card is styled here, as it sits in the shadow.
   const fit = document.createElement('style');
   fit.textContent = `
-    .dialog, .idle { width: auto !important; max-width: none !important; box-sizing: border-box; background: #fff; border-radius: 8px !important;
-      box-shadow: 0 1px 4px rgba(0,0,0,.15) !important; padding: 12px 14px !important; }
-    .dialog > header { display: none; }
-    .idle { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #5c5c5c; display: flex; gap: 12px; align-items: center; }
+    .dialog { width: auto !important; max-width: none !important; box-shadow: 0 4px 16px rgba(0,0,0,.18) !important; }
+    .dialog .row > button { flex: 1 0 auto; }
+    .dialog .row > button.link { flex: 1 0 100%; text-align: left; }
+    .idle { background: #fff; color: #5c5c5c; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.18); padding: 16px 18px;
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; gap: 12px; align-items: center; }
     .idle img { width: 40px; height: 40px; flex: none; border-radius: 10px; }
-    .idle strong { display: block; color: #181818; font-size: 14px; margin-bottom: 2px; }`;
+    .idle strong { display: block; color: #181818; font-size: 16px; font-weight: 600; margin-bottom: 2px; }`;
   const view = document.createElement('div');
   shadow.append(fit, view);
   let port = null;
   let wasOpen = false;
 
   const manifest = chrome.runtime.getManifest ? chrome.runtime.getManifest() : null;
-  if (manifest) document.getElementById('v').textContent = `v${manifest.version}`;
+  if (manifest) document.getElementById('v').textContent = `UI AutoSetup v${manifest.version}`;
   document.getElementById('opts').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('autofill/options.html#setup') }));
 
   function idle(title, text = '') {
     view.textContent = '';
     const box = document.createElement('div');
     box.className = 'idle';
-    box.innerHTML = '<img src="../../assets/autosetup128.png" alt=""><div><strong></strong></div>';
-    box.querySelector('strong').textContent = title;
-    box.lastChild.append(text);
+    // Headed like the box, with the mascot
+    box.innerHTML = '<img src="../../assets/autosetup128.png" alt=""><div><strong>🚀 New Implementation setup</strong></div>';
+    box.lastChild.append(text ? `${title}. ${text}` : title);
     view.append(box);
   }
 

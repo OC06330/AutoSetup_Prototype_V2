@@ -159,7 +159,7 @@ Pages: 8 saved, 2 skipped.
 SingleView Setup: MasterTag Enabled, New.
 Implementation Status: Consultation (was Not Started).
 
-Posted by UI_AutoSetup_Prototype v3.0.27 AutoSetup prototype.
+Posted by UI_AutoSetup_Prototype v3.0.28 AutoSetup prototype.
 ```
 
 While the setup runs, the **Awin logo** at the front of the progress bar is a little pixel fire, flickering in the logo's own shape and colours. It stands still when the run ends.
@@ -328,6 +328,11 @@ Questions, bugs and ideas: contact the tool's author above, or the project owner
 ## What's new
 
 The full history is also in [CHANGELOG.md](CHANGELOG.md).
+
+**The setup's sidebar looks like the setup box (3.0.28, 22 December 2026)**
+- The setup in the browser's sidebar now looks like the box in the middle of the record: the same card, with its **🚀 New Implementation setup** title, on a soft grey background. 3.0.27's blue header is gone.
+- The sidebar is narrower than the box, so the buttons share each row's width and **Just open the tabs** has a line of its own, instead of buttons wrapping unevenly.
+- The version and a **Settings** link are under the card, as in the Internal Review's panel. When nothing is open, the card shows the mascot and what to do.
 
 **The setup's sidebar looks like the Internal Review's (3.0.27, 22 December 2026)**
 - With **Settings → Where the tools open → 🚀 AutoSetup → Sidebar**, the setup in the browser's sidebar now has the Internal Review panel's look: a blue header with **🚀 New Implementation**, the version and a **Settings** link, a light grey background, and the setup as a white card. Before, it was a plain white page.

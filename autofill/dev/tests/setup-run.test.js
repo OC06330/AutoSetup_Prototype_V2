@@ -878,12 +878,12 @@ test('side panel: shows the record tab\'s box, passes typing and clicks back, an
   const panel = await setupPanel(chrome);
   const ui = panel.ui;
   assert.equal(ui.querySelector('.dialog header').textContent, '🚀 New Implementation setup');
-  // In the Internal Review panel's look: its own header with the version and Settings, the box as a card
+  // The box as on the record, title included; the version and Settings under it, as in the IR's panel
   const page = panel.window.document;
-  assert.match(page.querySelector('header h1').textContent, /🚀 New Implementation v9\.9\.9/);
+  assert.equal(page.getElementById('v').textContent, 'UI AutoSetup v9.9.9');
   page.getElementById('opts').click();
   assert.equal(panel.opened.pop(), 'chrome-extension://test/autofill/options.html#setup');
-  assert.ok(ui.querySelector('style').textContent.includes('.dialog > header { display: none; }'), 'the box\'s own title is left to the header');
+  assert.ok(!ui.querySelector('style').textContent.includes('header'), 'the box keeps its own title');
   assert.equal(ui.querySelector('.mid').textContent, 'MID 123456 · Access');
   assert.equal(ui.querySelector('.session-text').textContent, 'Signed in to Awin ✓');
   // Enter the details by hand: the form opens in the panel; what's typed there reaches the record tab
